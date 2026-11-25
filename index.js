@@ -4,7 +4,7 @@
  */
 
 const EXT_NAME = "image-prompt-extractor";
-var IPE_VERSION = "2.48.1";
+var IPE_VERSION = "2.49.0";
 /* 内置生图包裹（2.14.0）：默认模板、新建模板的初值、挂账剥标签的兜底，都认这一个。
    之前是 image###…###；老聊天里已经注入过的 image### 楼仍按 IPE_LEGACY_IMAGE_TEMPLATE 剥，不留脏正文。 */
 var IPE_DEFAULT_IMAGE_TEMPLATE = "<draw>{Description}</draw>";
@@ -61,6 +61,7 @@ function ipeImgTplLineRest(line) {
 }
 const DEFAULTS = {
     enabled: true,
+    taroTheme: false,  // 2.49.0 香芋波波：香芋紫配奶茶色，底上沉着一颗颗珍珠；浮标是一小杯插着吸管的奶茶
     oreoTheme: false,  // 2.38.0 奥利奥：黑白两色的极简皮，白底黑字、黑勾线，漫画感；浮标是一块奥利奥
     dangoTheme: false, // 2.35.0 草莓团子：草莓奶粉、薄荷绿、奶油白；不只换色，按钮、卡片、标题栏的形状也换成圆滚滚的贴纸感，叠在浅色皮上
     lemonTheme: false, // 2.19.14 柠檬海滩：柠檬黄、长春花蓝与樱花粉，明媚，叠在浅色皮上
@@ -255,13 +256,15 @@ function ipeRootDocument() {
 
 // v1.8.7 开灯：莫兰迪雾蓝浅色皮。仅在 .ipe-panel 上挂/摘 ipe-mist 类，
 // 全部配色交给 style.css 级联；不动任何功能逻辑。
-/* 配色七档（2.19.14 加柠檬海滩）：月潮 🌙 → 海雾 ☀️ → 杏岸 🌅 → 碧岸 🌊 → 粉蓝海滩 🏝️ → 珠光海螺 🐚 → 柠檬海滩 🍋 → 月潮。
+/* 2.49.0 现在是十档：后面又加了草莓团子 🍡、奥利奥 🍪、香芋波波 🧋（新加的排在最后）。下面是当初七档时写的说明：
+   配色七档（2.19.14 加柠檬海滩）：月潮 🌙 → 海雾 ☀️ → 杏岸 🌅 → 碧岸 🌊 → 粉蓝海滩 🏝️ → 珠光海螺 🐚 → 柠檬海滩 🍋 → 月潮。
    除月潮外都是浅色皮 .ipe-mist 再叠一层自己的类只换颜色；设置里各存一个布尔，老设置照常。 */
-var IPE_THEME_ORDER = ["night", "mist", "apricot", "jade", "beach", "pearl", "lemon", "dango", "oreo"];
-var IPE_THEME_ICON = { night: "🌙", mist: "☀️", apricot: "🌅", jade: "🌊", beach: "🏝️", pearl: "🐚", lemon: "🍋", dango: "🍡", oreo: "🍪" };
-var IPE_THEME_NAME = { night: "月潮", mist: "海雾", apricot: "杏岸", jade: "碧岸", beach: "粉蓝海滩", pearl: "珠光海螺", lemon: "柠檬海滩", dango: "草莓团子", oreo: "奥利奥" };
+var IPE_THEME_ORDER = ["night", "mist", "apricot", "jade", "beach", "pearl", "lemon", "dango", "oreo", "taro"];
+var IPE_THEME_ICON = { night: "🌙", mist: "☀️", apricot: "🌅", jade: "🌊", beach: "🏝️", pearl: "🐚", lemon: "🍋", dango: "🍡", oreo: "🍪", taro: "🧋" };
+var IPE_THEME_NAME = { night: "月潮", mist: "海雾", apricot: "杏岸", jade: "碧岸", beach: "粉蓝海滩", pearl: "珠光海螺", lemon: "柠檬海滩", dango: "草莓团子", oreo: "奥利奥", taro: "香芋波波" };
 function ipeThemeCurrent() {
     var c = cfg();
+    if (c.taroTheme === true) return "taro";
     if (c.oreoTheme === true) return "oreo";
     if (c.dangoTheme === true) return "dango";
     if (c.lemonTheme === true) return "lemon";
@@ -281,6 +284,7 @@ function ipeThemeSet(name) {
     save("lemonTheme", name === "lemon");
     save("dangoTheme", name === "dango");
     save("oreoTheme", name === "oreo");
+    save("taroTheme", name === "taro");
 }
 function ipeThemeCycle() {
     var i = IPE_THEME_ORDER.indexOf(ipeThemeCurrent());
@@ -290,6 +294,7 @@ function ipeThemeCycle() {
 function ipeCapsuleShadow() {
     var t = ipeThemeCurrent();
     if (t === "oreo") return "drop-shadow(1.5px 1.5px 0 rgba(17,17,17,.90))";   // 漫画里那种偏右下的实心黑影
+    if (t === "taro") return "drop-shadow(0 2px 5px rgba(140,110,200,.42))";     // 香芋波波：淡紫的
     return t === "dango" ? "drop-shadow(0 2px 5px rgba(240,120,155,.40))" : "drop-shadow(0 3px 7px rgba(0,0,0,.30))";
 }
 function ipeApplyTheme() {
@@ -309,6 +314,7 @@ function ipeApplyTheme() {
         p.classList.toggle("ipe-lemon", cfg().lemonTheme === true);
         p.classList.toggle("ipe-dango", cfg().dangoTheme === true);
         p.classList.toggle("ipe-oreo", cfg().oreoTheme === true);
+        p.classList.toggle("ipe-taro", cfg().taroTheme === true);
         /* 2.19.15：抽屉和浮标的配色以前靠 body:has(#ipe-panel.ipe-xxx) 跟着面板走，
            :has() 盯着整棵 body，聊天区流式输出每改一次 DOM 浏览器都要重算一遍匹配。
            现在直接把当前配色写到 body 的类上（ipe-skin-xxx），CSS 不再需要 :has()。 */
@@ -327,7 +333,7 @@ function ipeApplyTheme() {
         if (tg) {
             var cur = ipeThemeCurrent();
             tg.textContent = IPE_THEME_ICON[cur];
-            tg.title = "配色：" + IPE_THEME_NAME[cur] + " · 点击切换（🌙 → ☀️ → 🌅 → 🌊 → 🏝️ → 🐚 → 🍋 → 🍡 → 🍪）";
+            tg.title = "配色：" + IPE_THEME_NAME[cur] + " · 点击切换（🌙 → ☀️ → 🌅 → 🌊 → 🏝️ → 🐚 → 🍋 → 🍡 → 🍪 → 🧋）";
             tg.setAttribute("aria-label", tg.title);
         }
     } catch(e) {}
@@ -8073,7 +8079,17 @@ function createChatQuickButton() {
         + '<circle cx="30.5" cy="22" r="6.8" fill="#FFFDF7"><animate attributeName="cy" values="22;19.5;22;22" keyTimes="0;.18;.36;1" dur="3.6s" begin="0.25s" repeatCount="indefinite"/></circle>'
         + '<circle cx="45" cy="22" r="6.8" fill="#BDEAD5"><animate attributeName="cy" values="22;19.5;22;22" keyTimes="0;.18;.36;1" dur="3.6s" begin="0.5s" repeatCount="indefinite"/></circle></g>'
         /* 2.38.0 奥利奥皮肤的浮标：一块侧着看的奥利奥，两片黑饼干夹一层白奶油。平时藏着 */
-        + '<g class="ipe-cap-oreo" style="display:none"><rect x="9" y="9.5" width="28" height="9" rx="4.5" fill="#111111"/><rect x="11.5" y="17.5" width="23" height="9" rx="2" fill="#ffffff" stroke="#111111" stroke-width="1.6"/><rect x="9" y="25.5" width="28" height="9" rx="4.5" fill="#111111"/></g></svg>';
+        + '<g class="ipe-cap-oreo" style="display:none"><rect x="9" y="9.5" width="28" height="9" rx="4.5" fill="#111111"/><rect x="11.5" y="17.5" width="23" height="9" rx="2" fill="#ffffff" stroke="#111111" stroke-width="1.6"/><rect x="9" y="25.5" width="28" height="9" rx="4.5" fill="#111111"/></g>'
+        /* 2.49.0 香芋波波皮肤的浮标：一小杯香芋奶茶，插着吸管，杯底三颗珍珠（会轮流轻轻浮一下，关了「浮标动效」就不动）。平时藏着 */
+        + '<g class="ipe-cap-taro" style="display:none">'
+        + '<line x1="27.5" y1="4.5" x2="23.5" y2="24" stroke="#D9A877" stroke-width="2.6" stroke-linecap="round"/>'
+        + '<path d="M13.2 13.5 L33.8 13.5 L31.2 36 Q31 37.8 29.2 37.8 L17.8 37.8 Q16 37.8 15.8 36 Z" fill="#EADCFB" stroke="#8D74C9" stroke-width="1.6" stroke-linejoin="round"/>'
+        + '<path d="M14.6 25 L32.4 25 L31.2 36 Q31 37.8 29.2 37.8 L17.8 37.8 Q16 37.8 15.8 36 Z" fill="#D2BEF3"/>'
+        + '<rect x="11.2" y="10.6" width="24.6" height="4.4" rx="2.2" fill="#FFF6E6" stroke="#8D74C9" stroke-width="1.5"/>'
+        + '<circle cx="19.4" cy="33.6" r="2.6" fill="#4E3D58"><animate attributeName="cy" values="33.6;31.2;33.6;33.6" keyTimes="0;.18;.36;1" dur="3.6s" begin="0s" repeatCount="indefinite"/></circle>'
+        + '<circle cx="24.5" cy="34.4" r="2.6" fill="#4E3D58"><animate attributeName="cy" values="34.4;32;34.4;34.4" keyTimes="0;.18;.36;1" dur="3.6s" begin="0.3s" repeatCount="indefinite"/></circle>'
+        + '<circle cx="29" cy="32.6" r="2.6" fill="#4E3D58"><animate attributeName="cy" values="32.6;30.2;32.6;32.6" keyTimes="0;.18;.36;1" dur="3.6s" begin="0.6s" repeatCount="indefinite"/></circle>'
+        + '</g></svg>';
     btn.title = "可移动 IPE 快捷入口：拖动移动，点击打开小面板";
 
     function imp(k, v) {

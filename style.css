@@ -2211,6 +2211,7 @@ html #ipe-panel.ipe-pearl, html body.ipe-skin-pearl #ipe-drawer { --ipe-sw-off: 
 html #ipe-panel.ipe-lemon, html body.ipe-skin-lemon #ipe-drawer { --ipe-sw-off: rgba(175,197,230,.55); --ipe-sw-on: #8fabdc; --ipe-sw-knob-on: #f7ea5e; --ipe-sw-edge-on: rgba(127,157,214,.70); }
 html #ipe-panel.ipe-oreo, html body.ipe-skin-oreo #ipe-drawer { --ipe-sw-off: #e2e2e2; --ipe-sw-knob: #ffffff; --ipe-sw-on: #111111; --ipe-sw-knob-on: #ffffff; --ipe-sw-edge-on: #111111; }
 html #ipe-panel.ipe-dango, html body.ipe-skin-dango #ipe-drawer { --ipe-sw-off: #EADFE4; --ipe-sw-knob: #ffffff; --ipe-sw-on: linear-gradient(90deg,#74D0AE,#A6E3CB); --ipe-sw-knob-on: #ffffff; --ipe-sw-edge-on: #6CCBA8; }
+html #ipe-panel.ipe-taro, html body.ipe-skin-taro #ipe-drawer { --ipe-sw-off: #E8E1EE; --ipe-sw-knob: #ffffff; --ipe-sw-on: linear-gradient(90deg,#D3A470,#EBC89C); --ipe-sw-knob-on: #ffffff; --ipe-sw-edge-on: #C99A6B; }
 
 /* ---- 每套皮肤的一组颜色 ---- */
 /* 🌙 月潮（唯一的深色）：深海蓝的卡，青蓝的边，星星做标记 */
@@ -2377,6 +2378,36 @@ html #ipe-panel.ipe-oreo {
         linear-gradient(180deg, #ffffff 0%, #ffffff 30%, rgba(255,255,255,.35) 100%),
         radial-gradient(circle, rgba(0,0,0,.20) 1px, transparent 1.5px) 0 0 / 7px 7px,
         #ffffff !important;
+    color-scheme: light !important;
+}
+/* 🧋 香芋波波（2.49.0）：一杯香芋奶茶。香芋紫是主色，奶茶的焦糖色是副色，奶盖的奶油黄做点缀，字是珍珠的深紫棕。
+   底是香芋奶的浅紫往下渐到奶茶色，上面沉着两层错开的珍珠，越往下越多（珍珠是沉底的）；小标记 ◉ 也是一颗珍珠 */
+html #ipe-panel.ipe-taro, html body.ipe-skin-taro #ipe-drawer {
+    --dg-a: #A78BD9; --dg-a-line: #DCCFF4; --dg-a-soft: #F2ECFC;
+    --dg-b: #C99A6B; --dg-b-line: #EEDCC6; --dg-b-soft: #FBF4EA;
+    --dg-c: #F3D9A4; --dg-c-soft: #FDF6E3;
+    --dg-ink: #57475F; --dg-muted: #86759A; --dg-faint: #B3A6C0;
+    --dg-card: #ffffff; --dg-field: #ffffff; --dg-fold: #FFFCF7;
+    --dg-ring: #DCCFF4; --dg-glow: rgba(140,110,200,.26);
+    --dg-head: linear-gradient(112deg, #D6C6F5 0%, #EBDDF6 48%, #FBE7CD 100%);
+    --dg-sub: #9A80CE;
+    --dg-hbtn-thick: rgba(167,139,217,.52);
+    --dg-tabs: #F2ECFC; --dg-tab-ink: #57408A;
+    --dg-p: linear-gradient(180deg, #DACBF7, #BDA5EC); --dg-p-edge: #AE95E3; --dg-p-thick: #9A80D4; --dg-p-ink: #4A3480;
+    --dg-sw-main: linear-gradient(90deg, #B49AEA, #D9A9DC); --dg-sw-main-edge: #A78BD9;
+    --dg-bullet: "◉";
+}
+html #ipe-panel.ipe-taro {
+    --ipe-ui-ink: #57475F; --ipe-ui-muted: #86759A; --ipe-ui-faint: #B3A6C0;
+    --ipe-ui-line: #F2ECFC; --ipe-ui-line-strong: #DCCFF4;
+    --ipe-ui-card: #ffffff; --ipe-ui-card-strong: #ffffff; --ipe-ui-field: #ffffff;
+    --ipe-ui-blue: #C99A6B; --ipe-ui-purple: #A78BD9; --ipe-ui-sand: #F3D9A4; --ipe-ui-error: #D9708F;
+    --ipe-ui-shadow: rgba(140,110,200,.10);
+    background:
+        linear-gradient(180deg, #FAF7FF 0%, #FAF7FF 42%, rgba(251,244,236,.30) 100%),
+        radial-gradient(circle, rgba(96,72,112,.34) 2.6px, transparent 3.2px) 0 0 / 22px 22px,
+        radial-gradient(circle, rgba(96,72,112,.24) 2.6px, transparent 3.2px) 11px 11px / 22px 22px,
+        linear-gradient(180deg, #F3ECFF 0%, #FBEEDD 100%) !important;
     color-scheme: light !important;
 }
 
@@ -2735,6 +2766,7 @@ html #ipe-panel#ipe-panel.ipe-oreo .ipe-anchor-guide { border: 1.5px dashed #111
 :is(.ipe-zoom-overlay, .ipe-notice).ipe-skin-lemon { --o-rim: #ffffff; --o-ring: #c6d6f0; --o-bg: #ffffff; --o-field: #ffffff; --o-ink: #3a4a68; --o-sub: #62739a; --o-line: #c6d6f0; --o-soft: #edf2fb; --o-ok: #f8d0e1; --o-head: linear-gradient(112deg,#fbf0a0,#dfe8f7 52%,#f9d2e2); --o-p: linear-gradient(180deg,#fbf3a0,#f4e45a); --o-p-edge: #e6d43c; --o-p-thick: #d9c62e; --o-p-ink: #3a4a68; --o-veil: rgba(130,150,200,.32); --o-err: #f0a3c0; --o-accent: #7f9dd6; }
 :is(.ipe-zoom-overlay, .ipe-notice).ipe-skin-dango { --o-rim: #ffffff; --o-ring: #FFD0DC; --o-bg: #FFFAF3; --o-field: #ffffff; --o-ink: #6A5560; --o-sub: #937D89; --o-line: #FFD0DC; --o-soft: #FFE6ED; --o-ok: #C6EDDD; --o-head: linear-gradient(112deg,#FFD0DD,#FFE8D4 50%,#CDF0E0); --o-p: linear-gradient(180deg,#FFCBD8,#FFAAC1); --o-p-edge: #FF9DB7; --o-p-thick: #F58CA9; --o-p-ink: #8A3B58; --o-veil: rgba(255,214,224,.45); --o-err: #FFB3C6; --o-accent: #6CCBA8; }
 :is(.ipe-zoom-overlay, .ipe-notice).ipe-skin-oreo { --o-rim: #111111; --o-ring: #ffffff; --o-bg: #ffffff; --o-field: #ffffff; --o-ink: #111111; --o-sub: #4a4a4a; --o-line: #111111; --o-soft: #dcdcdc; --o-ok: #111111; --o-head: linear-gradient(#111111,#111111); --o-head-ink: #ffffff; --o-head-sub: #bdbdbd; --o-p: linear-gradient(#111111,#111111); --o-p-edge: #111111; --o-p-thick: #7a7a7a; --o-p-ink: #ffffff; --o-veil: rgba(0,0,0,.45); --o-err: #111111; --o-accent: #111111; }
+:is(.ipe-zoom-overlay, .ipe-notice).ipe-skin-taro { --o-rim: #ffffff; --o-ring: #DCCFF4; --o-bg: #FAF7FF; --o-field: #ffffff; --o-ink: #57475F; --o-sub: #86759A; --o-line: #DCCFF4; --o-soft: #F2ECFC; --o-ok: #EEDCC6; --o-head: linear-gradient(112deg,#D6C6F5,#EBDDF6 48%,#FBE7CD); --o-p: linear-gradient(180deg,#DACBF7,#BDA5EC); --o-p-edge: #AE95E3; --o-p-thick: #9A80D4; --o-p-ink: #4A3480; --o-veil: rgba(214,198,245,.45); --o-err: #F2B8C6; --o-accent: #C99A6B; }
 .ipe-zoom-overlay[class*="ipe-skin-"] { background: var(--o-veil) !important; }
 .ipe-zoom-overlay[class*="ipe-skin-"] .ipe-zoom-box {
     border: 3px solid var(--o-rim) !important;
@@ -2903,6 +2935,54 @@ html body.ipe-skin-oreo:not(#_) #ipe-chat-quick-entry.ipe-ledger-busy.processing
 @keyframes ipe-cap-ledger-pulse-oreo { 0%, 100% { box-shadow: 0 0 0 0 rgba(120,120,120,.85); } 50% { box-shadow: 0 0 0 4.5px rgba(120,120,120,0); } }
 html body.ipe-skin-oreo:not(#_) #ipe-chat-quick-entry.ipe-ledger-busy::before { background: #7a7a7a; box-shadow: 0 0 2.5px rgba(0,0,0,.6); }
 html body.ipe-skin-oreo:not(#_) #ipe-chat-quick-entry.processing::after { background: #111111; box-shadow: 0 0 2.5px rgba(0,0,0,.6); }
+
+/* ============================================================
+   香芋波波 🧋 的抽屉和浮标（2.49.0）。小面板的颜色在上面「每套皮肤的一组颜色」里
+   ============================================================ */
+html body.ipe-skin-taro:not(#_) #ipe-drawer {
+    --iped-ink: #57475F;
+    --iped-muted: #86759A;
+    --iped-faint: #B3A6C0;
+    --iped-line: #F2ECFC;
+    --iped-line-strong: #DCCFF4;
+    --iped-card: rgba(255,255,255,.82);
+    --iped-field: #ffffff;
+    --iped-blue: #C99A6B;
+    --iped-purple: #A78BD9;
+    --iped-sand: #F3D9A4;
+    --ipe-desk-action: linear-gradient(180deg,#DACBF7,#BDA5EC);
+    --ipe-desk-action-ink: #4A3480;
+    --ipe-desk-card: #ffffff;
+    --ipe-desk-glow: #FBF4EA;
+}
+html body.ipe-skin-taro:not(#_) #ipe-drawer > .inline-drawer {
+    background:
+        linear-gradient(180deg, #FAF7FF 0%, #FAF7FF 55%, rgba(251,244,236,.30) 100%),
+        radial-gradient(circle, rgba(96,72,112,.30) 2.6px, transparent 3.2px) 0 0 / 22px 22px,
+        radial-gradient(circle, rgba(96,72,112,.20) 2.6px, transparent 3.2px) 11px 11px / 22px 22px,
+        linear-gradient(180deg, #F3ECFF 0%, #FBEEDD 100%) !important;
+}
+/* 浮标：香芋紫渐到奶茶色的胶囊，左边一小杯插着吸管的香芋奶茶（杯底三颗珍珠轮流浮一下），右边深紫的 IPE。海螺和涟漪收起来。
+   投影是淡紫的，在 index.js 的 ipeCapsuleShadow 里给 */
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg stop:first-child { stop-color: #DCCBF7 !important; }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg stop:last-child { stop-color: #FBE6CC !important; }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg > rect { stroke: #ffffff !important; stroke-width: 2.6px !important; }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg > circle,
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg > g:not(.ipe-cap-taro) { display: none !important; }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg > g.ipe-cap-taro { display: inline !important; }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry svg text {
+    fill: #57408A !important;
+    font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif !important;
+    font-weight: 800 !important;
+    transform: translateX(3px);
+}
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry.processing { animation-name: ipe-cap-pulse-taro; }
+@keyframes ipe-cap-pulse-taro { 0%, 100% { box-shadow: 0 0 0 0 rgba(167,139,217,.85); } 50% { box-shadow: 0 0 0 4.5px rgba(167,139,217,0); } }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry.ipe-ledger-busy,
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry.ipe-ledger-busy.processing { animation-name: ipe-cap-ledger-pulse-taro; }
+@keyframes ipe-cap-ledger-pulse-taro { 0%, 100% { box-shadow: 0 0 0 0 rgba(201,154,107,.85); } 50% { box-shadow: 0 0 0 4.5px rgba(201,154,107,0); } }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry.ipe-ledger-busy::before { background: #C99A6B; box-shadow: 0 0 2.5px rgba(201,154,107,.95); }
+html body.ipe-skin-taro:not(#_) #ipe-chat-quick-entry.processing::after { background: #A78BD9; box-shadow: 0 0 2.5px rgba(167,139,217,.95); }
 
 /* ============================================================
    2.38.1 抽屉按钮不吃酒馆主题的特效
