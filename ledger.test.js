@@ -4122,6 +4122,234 @@ await (async () => {
     ok(String(tavern.chat[7].mes).indexOf("take two.") >= 0 && ovCalls === 0, "贴进楼里、自动提取并注入、重新生成：总览刷新被叫了 0 次", ovCalls + " / " + JSON.stringify(String(tavern.chat[7].mes).slice(-80)));
 })();
 
+console.log("\n【88】 🎲 盲盒（2.50.0）：画风、提取规则、公共块各自能开随机，从自己勾的里面抽。先定规则，再定公共块（固定 / 跟着规则推荐的 / 随机），最后定画风；锁在卡上的、正在编辑的不抽；重试、只重提一层不重抽；抽一次不多存一次盘");
+await (async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const until = async (fn, ms) => { const end = Date.now() + (ms || 8000); while (Date.now() < end) { if (fn()) return true; await wait(20); } return !!fn(); };
+    const { w, tavern, F } = boot(14); const d = w.document;
+    const E = n => w.eval(n);
+    let initRef = 0; w.__ir = () => { initRef++; };
+    w.eval('var __ir0 = ipeRefreshTemplateEditors; ipeRefreshTemplateEditors = function(){ __ir(); return __ir0(); };');
+    await until(() => initRef >= 1);   // 页面载入后那次例行的整面刷新先让它跑完，免得算到后面「抽完刷了几次」头上
+    w.eval('ipeRefreshTemplateEditors = __ir0;');
+    let desc = "take 0."; const cap = {};
+    const st = imgApi(w, tavern, F, () => desc, cap);
+    st.guideState = "done";
+    st.commonBlocksJson = JSON.stringify([{ id: "c1", name: "搞笑", value: "FUNNY." }, { id: "c2", name: "QQ人", value: "QQ." }, { id: "c3", name: "写实", value: "REAL." }]);
+    st.baseTemplatesJson = JSON.stringify([
+        { id: "t1", name: "古.水墨", value: "<draw>INK {Description}</draw>" }, { id: "t2", name: "古.工笔", value: "<draw>GONGBI {Description}</draw>" },
+        { id: "t3", name: "现.街拍", value: "<draw>STREET {Description}</draw>" }, { id: "t4", name: "厚涂", value: "<draw>OIL {Description}</draw>" }]);
+    st.rulePresetsJson = JSON.stringify([
+        { id: "r1", name: "古代搞笑", value: "RULE-ANCIENT-FUN", common: "c1" }, { id: "r2", name: "现代搞笑", value: "RULE-MODERN-FUN", common: "c1" },
+        { id: "r3", name: "写实", value: "RULE-REAL" }, { id: "r4", name: "QQ人", value: "RULE-QQ", common: "c2" }]);
+    st.activeBaseTemplate = "t1"; st.activeRulePreset = "r3"; st.commonInUse = "c3";
+    F("ipeRefreshTemplateEditors")(); E("ipeRefreshRuleEditors")(); E("ipeCardLockRefreshUI")();
+    let rnd = 0; w.Math.random = () => rnd;
+    const n = { chat: 0, meta: 0, set: 0, now: 0 };
+    tavern.saveChatDebounced = () => { n.chat++; }; tavern.saveMetadataDebounced = () => { n.meta++; };
+    tavern.saveSettingsDebounced = () => { n.set++; }; tavern.saveSettings = () => { n.now++; };
+    const zero = () => { n.chat = n.meta = n.set = n.now = 0; };
+    const mes = i => String(tavern.chat[i].mes || "");
+    const g = id => d.querySelector("#ipe-gacha-" + id);
+    const fire = (el, type) => el.dispatchEvent(new w.Event(type || "change", { bubbles: true }));
+    const ov = () => d.getElementById("ipe-zoom-overlay");
+    const conf = key => { try { return JSON.parse(st.gachaJson || "{}")[key || "*"]; } catch (e) { return null; } };
+    const run = (i, mode) => F("runExtract")(mes(i).replace(/<draw>[\s\S]*$/, "").trim(), "", mode == null ? true : mode, i);
+    const sum = () => d.querySelector("#ipe-gacha > summary").textContent;
+
+    // ① 默认：三样都关着，跟以前一模一样
+    ok(!st.gachaJson && E("ipeGachaDraw")() === null, "默认从没开过：抽签那一步第一行就回去了");
+    ok(!!d.querySelector("#ipe-gacha") && sum().indexOf("关着") >= 0 && !g("tpl").checked && !g("rule").checked && g("common").value === "fixed", "工作台里多一个「🎲 盲盒」折叠，三样默认都关着", sum());
+    ok(d.querySelector("#ipe-gacha").previousElementSibling.classList.contains("ipe-switch-row"), "它就在开关条下面");
+    await run(9); zero(); desc = "take 1.";
+    await run(7);
+    const base = Object.assign({}, n);
+    ok(mes(7).indexOf("INK take 1.") >= 0 && mes(7).indexOf("REAL.") >= 0 && imgStatus(w).indexOf("🎲") < 0 && st.activeBaseTemplate === "t1" && st.activeRulePreset === "r3" && st.commonInUse === "c3",
+        "关着时提取并注入：用的就是下拉里那套，状态行没有盲盒的字", imgStatus(w));
+    ok(!tavern.chatMetadata.ipe_img_undo_v1.floors["8"].items[0].t, "关着时后悔药里也不多记东西");
+
+    // ② 打开画风随机：还一个都没勾 → 勾选弹层自己弹出来；按分组排，能整组勾、能搜、全选只管搜出来的
+    g("tpl").checked = true; fire(g("tpl"));
+    ok(!!ov() && ov().querySelector(".ipe-zoom-title").textContent.indexOf("画风") >= 0 && imgStatus(w).indexOf("一个都没勾") >= 0, "打开画风随机、还一个都没勾：勾选弹层自己弹出来", imgStatus(w));
+    const items = () => Array.from(ov().querySelectorAll(".ipe-gacha-item input"));
+    const picked = () => items().filter(b => b.checked).map(b => b.getAttribute("data-id")).sort().join();
+    const heads = () => Array.from(ov().querySelectorAll(".ipe-gacha-group")).map(h => h.textContent);
+    ok(items().length === 4 && heads().join("|") === "古（0 / 2）|现（0 / 1）|未分组（0 / 1）", "四个画风按分组排：古、现、未分组，组名后面是勾了几个", heads().join("|"));
+    const gu = ov().querySelector('.ipe-gacha-group input[data-group="古"]'); gu.checked = true; fire(gu);
+    ok(picked() === "t1,t2" && ov().querySelector(".ipe-zoom-count").textContent === "勾了 2 / 共 4" && heads()[0] === "古（2 / 2）", "点组名前面的框：整组勾上", picked() + " / " + ov().querySelector(".ipe-zoom-count").textContent);
+    const find = ov().querySelector(".ipe-gacha-find");
+    find.value = "街"; fire(find, "input");
+    ok(items().filter(b => b.closest(".ipe-gacha-item").style.display !== "none").length === 1, "搜「街」：只剩一个");
+    ov().querySelector(".ipe-gacha-all").click();
+    ok(picked() === "t1,t2,t3", "搜着的时候点全选：只勾搜出来的那个，没搜出来的不动", picked());
+    find.value = "工笔"; fire(find, "input"); ov().querySelector(".ipe-gacha-none").click();
+    ok(picked() === "t1,t3", "搜「工笔」点全不选：只去掉它", picked());
+    find.value = ""; fire(find, "input");
+    zero(); ov().querySelector(".ipe-zoom-close").click();
+    ok(!ov() && conf().tpl === true && conf().pt.join() === "t1,t3" && n.chat === 0 && n.meta === 0, "点完成：勾的记进设置（只存设置，不碰聊天）", st.gachaJson + JSON.stringify(n));
+    ok(g("pick-tpl").textContent === "挑画风（勾了 2 / 共 4）" && sum() === "🎲 盲盒 · 画风随机", "按钮上写着勾了几个，折叠标题写着哪样开了", g("pick-tpl").textContent + " / " + sum());
+    ok(d.querySelector('#ipe-card-ov [data-ov="tpl"] .ipe-card-tip').textContent.indexOf("从 2 个里抽") >= 0, "「这张卡」总览里画风那行也说一声", d.querySelector('#ipe-card-ov [data-ov="tpl"] .ipe-card-tip').textContent);
+
+    // ③ 开着随机提取：抽到的那套拿去拼注入段；不多存盘；抽的时候不整份解析画风
+    let parses = 0; w.__cnt = () => { parses++; };
+    w.eval('var __gb0 = ipeGetBaseTemplates; ipeGetBaseTemplates = function(){ __cnt(); return __gb0(); };');
+    E("ipeGachaItems")("tpl"); parses = 0;
+    const r0 = E("ipeGachaDraw")();
+    ok(parses === 0 && r0.parts.join() === "画风「现.街拍」" && st.activeBaseTemplate === "t3", "抽一次：列表没变就用记着的名单，不把所有画风整份解析一遍；两个里面不连着抽到同一个（现在是水墨 → 抽到街拍）", parses + " / " + JSON.stringify(r0));
+    w.eval('ipeGetBaseTemplates = __gb0;');
+    st.activeBaseTemplate = "t1";
+    zero(); desc = "take 2.";
+    await run(11);
+    ok(st.activeBaseTemplate === "t3" && mes(11).indexOf("STREET take 2.") >= 0 && mes(11).indexOf("INK") < 0, "自动提取 + 注入：这楼用的是抽到的画风", mes(11));
+    ok(imgStatus(w).indexOf("🎲 画风「现.街拍」") >= 0, "状态行写着这次抽到什么", imgStatus(w));
+    ok(n.chat === base.chat && n.meta === base.meta && n.set === base.set && n.now === base.now, "存盘次数跟关着盲盒时一模一样：抽一次只改内存里的设置，不存设置、不存聊天", JSON.stringify(n) + " vs " + JSON.stringify(base));
+    let fulls = 0, fills = 0; w.__full = () => { fulls++; }; w.__fill = () => { fills++; };
+    w.eval('var __rt0 = ipeRefreshTemplateEditors; ipeRefreshTemplateEditors = function(){ __full(); return __rt0(); }; var __tf0 = ipeTplFillSelect; ipeTplFillSelect = function(a, b, c, e){ __fill(); return __tf0(a, b, c, e); };');
+    const panel = d.querySelector("#ipe-panel"), secT = d.querySelector("#ipe-section-base-template"), editT = d.querySelector("#ipe-base-template");
+    panel.style.setProperty("display", "none", "important");   // 面板关着
+    st.activeBaseTemplate = "t1"; F("ipeRefreshTemplateEditors")(); fulls = 0; fills = 0;
+    desc = "take 2b."; await run(11, "replace");
+    ok(await until(() => d.querySelector("#ipe-template-slot").value === "t3" && d.querySelector("#ipe-reinject-tpl").value === "t3" && d.querySelector("#ipe-card-sel-tpl").value === "t3"), "过一小会儿下拉也跟过去了（画风模板区、预览区、总览里都是抽到的那套）");
+    ok(fulls === 0 && fills === 0 && editT.value.indexOf("INK") >= 0, "面板关着时：只把下拉的选中项拨过去，不重建下拉、不整面刷新（画风多的时候那很重）；模板正文那格先不动", fulls + " / " + fills);
+    panel.style.removeProperty("display"); secT.classList.remove("collapsed");
+    E("ipeLedgerRefreshVisibleUI")();
+    ok(fulls === 1 && editT.value === "<draw>STREET {Description}</draw>" && d.querySelector("#ipe-template-name").value === "现.街拍", "面板、画风模板那张卡打开看得见了：模板名、正文这才跟上（整面刷一次）", fulls + " / " + editT.value);
+    E("ipeLedgerRefreshVisibleUI")();
+    eq(fulls, 1, "跟上以后不重复刷");
+    w.eval('ipeRefreshTemplateEditors = __rt0; ipeTplFillSelect = __tf0;');
+    desc = "take 2."; st.activeBaseTemplate = "t1"; await run(11, "replace");
+    eq(tavern.chatMetadata.ipe_img_undo_v1.floors["12"].items[0].t, "t3", "后悔药记下了这次用的画风");
+    desc = "take 3.";
+    await run(11, "replace");   // 「重新生成」按钮走的就是这一条
+    ok(st.activeBaseTemplate === "t1" && mes(11).indexOf("INK take 3.") >= 0 && mes(11).indexOf("STREET") < 0, "重新生成：再抽一次（这回轮到水墨），楼里换成新的那段", mes(11));
+    await F("runExtract")("正文", "", "replace", 11, 1);
+    ok(st.activeBaseTemplate === "t1" && imgStatus(w).indexOf("🎲 画风「古.水墨」") >= 0, "接口报错自动重试的那次：不重抽，状态行还带着头一次抽到的", imgStatus(w));
+    await F("runExtract")("正文", "", "replace", 11, 0, { camera: true });
+    ok(st.activeBaseTemplate === "t1" && imgStatus(w).indexOf("🎲") < 0, "只重提某一层：不抽", imgStatus(w));
+    F("reinjectDescToMessage")(11, {});
+    eq(st.activeBaseTemplate, "t1", "换画风重注入：不抽，下拉停在哪套就用哪套");
+
+    // ④ 后悔药：换回上一次，画风也换回当时的
+    const k2 = E("ipeImgUndoList")(11).findIndex(it => String(it.d || "").indexOf("take 2.") >= 0);
+    E("ipeImgUndoUse")(k2, 11);
+    ok(st.activeBaseTemplate === "t3" && mes(11).indexOf("STREET take 2.") >= 0 && imgStatus(w).indexOf("画风「现.街拍」也换回当时的") >= 0, "换回 take 2：那次抽到的是街拍，画风跟着换回去，楼里那段也是街拍的", imgStatus(w) + " / " + mes(11));
+
+    // ⑤ 规则随机 + 公共块跟着规则
+    g("rule").checked = true; fire(g("rule"));
+    ok(!!ov() && items().length === 4 && ov().querySelector(".ipe-gacha-rec").textContent === "→ 搞笑", "挑规则的弹层里，每条后面写着它推荐的公共块", ov() ? ov().textContent.slice(0, 80) : "没弹");
+    items().forEach(b => { if (/^r[123]$/.test(b.getAttribute("data-id"))) { b.checked = true; fire(b); } });
+    ov().querySelector(".ipe-zoom-close").click();
+    ok(conf().rule === true && conf().pr.join() === "r1,r2,r3", "勾了三条规则", st.gachaJson);
+    ok(g("pick-common").style.display === "none", "公共块是「固定」时不显示「挑公共块」");
+    g("common").value = "follow"; fire(g("common"));
+    ok(conf().common === "follow" && st.commonInUse === "c3" && !ov(), "公共块切到「跟着规则」：现在这条规则（写实）没推荐，公共块不动", st.commonInUse);
+    eq(sum(), "🎲 盲盒 · 规则随机 · 公共块跟着规则 · 画风随机", "折叠标题按抽的先后写");
+    rnd = 0; desc = "take 4."; st.activeBaseTemplate = "t1";
+    await run(13);
+    const s13 = imgStatus(w);
+    ok(st.activeRulePreset === "r1" && st.commonInUse === "c1" && st.activeBaseTemplate === "t3", "先抽规则（古代搞笑），公共块跟着它推荐的（搞笑），再抽画风（街拍）", [st.activeRulePreset, st.commonInUse, st.activeBaseTemplate].join());
+    ok(JSON.stringify(cap.body).indexOf("RULE-ANCIENT-FUN") >= 0 && JSON.stringify(cap.body).indexOf("RULE-REAL") < 0, "这次发给副 AI 的就是抽到的那条规则");
+    ok(mes(13).indexOf("STREET take 4.") >= 0 && mes(13).indexOf("FUNNY.") >= 0 && mes(13).indexOf("REAL.") < 0, "贴进楼里的：抽到的画风 + 跟过去的公共块", mes(13));
+    ok(s13.indexOf("规则「古代搞笑」") >= 0 && s13.indexOf("规则「古代搞笑」") < s13.indexOf("公共块「搞笑」") && s13.indexOf("公共块「搞笑」") < s13.indexOf("画风「现.街拍」"), "状态行按 规则 → 公共块 → 画风 的顺序写", s13);
+    rnd = 0.99; desc = "take 5.";
+    await run(5);
+    ok(st.activeRulePreset === "r3" && st.commonInUse === "c1", "这回抽到「写实」，它没推荐公共块：公共块不动，还是上一回的", [st.activeRulePreset, st.commonInUse].join());
+    ok(await until(() => d.querySelector("#ipe-rule-slot").value === "r3" && d.querySelector("#ipe-template-common").value === "c1"), "规则、公共块的下拉也跟过去了");
+
+    // 手动换规则：也当场跟一次；改「推荐公共块」也是
+    const rs = d.querySelector("#ipe-rule-slot"); rs.value = "r4"; fire(rs);
+    ok(st.commonInUse === "c2" && imgStatus(w).indexOf("公共块跟着换成「QQ人」") >= 0, "手动把规则换成「QQ人」：公共块当场跟成它推荐的那份", imgStatus(w));
+    const rc = d.querySelector("#ipe-rule-common");
+    ok(!!rc && rc.value === "c2" && rc.options.length === 4 && rc.options[0].textContent === "（不推荐）", "提取规则里多一格「这条规则推荐的公共块」，显示的就是这条推荐的");
+    rc.value = "c3"; fire(rc);
+    ok(F("ipeGetRulePresets")().find(r => r.id === "r4").common === "c3" && st.commonInUse === "c3", "把推荐改成「写实」：记在这条规则上，现在用的就是这条，公共块也当场跟过去");
+    const rt = d.querySelector("#ipe-extract-rules"); rt.value = "RULE-QQ v2"; fire(rt, "input"); fire(rt);
+    const r4 = F("ipeGetRulePresets")().find(r => r.id === "r4");
+    ok(r4.value === "RULE-QQ v2" && r4.common === "c3", "改规则正文：推荐的公共块不会丢", JSON.stringify(r4));
+    rc.value = ""; fire(rc);
+    ok(!("common" in F("ipeGetRulePresets")().find(r => r.id === "r4")) && st.commonInUse === "c3", "改成不推荐：这条规则上不留这个字段，公共块不动");
+
+    // ⑥ 公共块随机
+    g("common").value = "random"; fire(g("common"));
+    ok(!!ov() && items().length === 3 && g("pick-common").style.display !== "none", "公共块切到「随机」、还没勾：弹层弹出来，「挑公共块」按钮露出来");
+    items().forEach(b => { if (b.getAttribute("data-id") !== "c1") { b.checked = true; fire(b); } });
+    ov().click();   // 点遮罩也算数
+    ok(!ov() && conf().pc.join() === "c2,c3", "点遮罩关掉也存", st.gachaJson);
+    rnd = 0; const rr = E("ipeGachaDraw")();
+    ok(st.commonInUse === "c2" && rr.parts.some(p => p === "公共块「QQ人」"), "公共块从勾的两份里抽（现在是写实 → 抽到 QQ人），跟规则推荐什么没关系", JSON.stringify(rr));
+    g("common").value = "fixed"; fire(g("common"));
+    st.commonInUse = "c3"; E("ipeGachaDraw")(); E("ipeGachaDraw")();
+    eq(st.commonInUse, "c3", "公共块切回「固定」：怎么抽都不动它");
+    g("rule").checked = false; fire(g("rule"));
+
+    // ⑦ 锁在这张卡上的不抽；正在编辑的不抽
+    st.activeBaseTemplate = "t1"; F("ipeRefreshTemplateEditors")();
+    d.querySelector("#ipe-template-lock").click();
+    const rl = E("ipeGachaDraw")();
+    ok(st.activeBaseTemplate === "t1" && rl.parts.length === 0 && rl.skip.join().indexOf("画风锁在这张卡上，没抽") >= 0, "画风锁到这张卡以后：不抽，原因写出来", JSON.stringify(rl));
+    ok(g("info").textContent.indexOf("🔒 画风锁在这张卡上") >= 0 && d.querySelector('#ipe-card-ov [data-ov="tpl"] .ipe-card-tip').textContent.indexOf("锁在这张卡上，不抽") >= 0, "盲盒说明、总览那一行都提醒它锁着", g("info").textContent);
+    d.querySelector("#ipe-template-unlock").click();
+    const bt = d.querySelector("#ipe-base-template"); bt.focus();
+    const re = E("ipeGachaDraw")();
+    ok(st.activeBaseTemplate === "t1" && re.skip.join().indexOf("画风正在编辑，没抽") >= 0, "光标正在画风模板的编辑框里：不抽（不然接着打的字会写进另一套）", JSON.stringify(re));
+    bt.blur();
+    // 抽完界面还没跟上的那一小会儿点进编辑框：先把框里的字换成抽到的那套
+    E("ipeGachaBeforeExtract")(1);
+    ok(st.activeBaseTemplate === "t3" && bt.value.indexOf("INK") >= 0, "刚抽完：设置已经是街拍，编辑框还没跟上（请求先走，界面晚一点动）");
+    bt.focus();
+    ok(bt.value === "<draw>STREET {Description}</draw>", "这时点进编辑框：框里立刻换成抽到的那套，不会把旧的字存进新的里", bt.value);
+    bt.blur();
+
+    // ⑧ 「现在抽一次」：当场换，下一次提取就用这一手
+    st.activeBaseTemplate = "t1"; F("ipeRefreshTemplateEditors")();
+    g("now").click();
+    ok(st.activeBaseTemplate === "t3" && imgStatus(w).indexOf("抽好了：画风「现.街拍」") >= 0 && d.querySelector("#ipe-template-slot").value === "t3", "点「🎲 现在抽一次」：当场抽到街拍，下拉当场换", imgStatus(w));
+    desc = "take 6."; await run(3);
+    ok(st.activeBaseTemplate === "t3" && mes(3).indexOf("STREET take 6.") >= 0, "紧接着的那次提取：用的就是刚抽好的这一手，不再重抽", mes(3));
+    desc = "take 7."; await run(1);
+    ok(st.activeBaseTemplate === "t1" && mes(1).indexOf("INK take 7.") >= 0, "再下一次：照常重新抽");
+
+    // ⑨ 按卡记：这张卡单独一份，别的卡用通用的
+    const go = async (charId, name, chat) => { tavern.characterId = charId; tavern.name2 = name; tavern.chatMetadata = {}; tavern.getCurrentChatId = () => chat; await tavern.eventSource.emit("CHAT_CHANGED"); };
+    g("own").checked = true; fire(g("own"));
+    ok(conf("char:yuan.png").tpl === true && conf("char:yuan.png").pt.join() === "t1,t3" && g("info").textContent.indexOf("「苑无忧」自己这份") >= 0, "勾「这张卡单独一份」：先照通用那份抄一份", g("info").textContent);
+    g("tpl").checked = false; fire(g("tpl"));
+    ok(conf("char:yuan.png").tpl === false && conf().tpl === true && E("ipeGachaDraw")() === null, "在这张卡上关掉画风随机：只关这张卡的，通用那份没动");
+    await go(1, "顾寒", "chat-gu");
+    ok(await until(() => g("tpl").checked && !g("own").checked && g("info").textContent.indexOf("通用那份") >= 0), "换到另一张卡（顾寒）：它没单独设过，按通用那份来，开关也跟着显示", g("info").textContent);
+    st.activeBaseTemplate = "t1"; ok(E("ipeGachaDraw")().parts.join() === "画风「现.街拍」", "在这张卡上照常抽");
+    await go(0, "苑无忧", "test-chat");
+    ok(await until(() => !g("tpl").checked && g("own").checked), "换回来：还是它自己那份（关着）");
+    g("own").checked = false; fire(g("own"));
+    ok(!conf("char:yuan.png") && g("tpl").checked, "取消「单独一份」：回去用通用的");
+
+    // ⑩ 勾过的画风后来删了：不会抽到没有的；全删光就说没勾
+    st.baseTemplatesJson = JSON.stringify([{ id: "t1", name: "古.水墨", value: "<draw>INK {Description}</draw>" }, { id: "t4", name: "厚涂", value: "<draw>OIL {Description}</draw>" }]);
+    st.activeBaseTemplate = "t4";
+    ok(E("ipeGachaDraw")().parts.join() === "画风「古.水墨」" && st.activeBaseTemplate === "t1", "勾过的街拍被删了：只在还在的里面抽");
+    ok(/盲盒/.test(E("ipeGachaDiag")()) === false && E("ipeGachaDiag")().indexOf("画风 随机（勾了 1 个）") >= 0, "体检报告里有一行盲盒现在怎么开的", E("ipeGachaDiag")());
+
+    // ⑪ 预设包：规则推荐的公共块跟着包走
+    const pack = F("ipeImgPackBuild")("all");
+    const pr = pack.rules.find(r => r.name === "古代搞笑");
+    ok(pr.common === "c1" && pr.commonName === "搞笑" && pack.rules.find(r => r.name === "写实").commonName === "", "导出的包里，规则带着它推荐的公共块（id + 名字）", JSON.stringify(pack.rules.map(r => [r.name, r.commonName])));
+    st.activeRulePreset = "r1"; st.commonInUse = "c3";
+    const cur = F("ipeImgPackBuild")("current");
+    ok(cur.rules.length === 1 && cur.commons.map(c => c.name).sort().join() === "写实,搞笑", "只导当前这套：现在挂的那份 + 这条规则推荐的那份公共块都带上", JSON.stringify(cur.commons.map(c => c.name)));
+    const b2 = boot(4); const st2 = b2.tavern.extensionSettings[b2.F("EXT_NAME")];
+    st2.commonBlocksJson = JSON.stringify([{ id: "zz9", name: "搞笑", value: "FUNNY." }]);
+    st2.rulePresetsJson = JSON.stringify([{ id: "x1", name: "写实", value: "RULE-REAL", common: "zz9" }, { id: "x2", name: "我自己的", value: "MINE", common: "zz9" }]);
+    b2.F("ipeImgPackImportText")(JSON.stringify(pack), { force: true });
+    const got = b2.F("ipeGetRulePresets")(), blocks2 = b2.F("ipeGetCommonBlocks")();
+    const byName = nm => got.find(r => r.name === nm), blk = nm => blocks2.find(b => b.name === nm);
+    ok(byName("古代搞笑").common === "zz9" && byName("现代搞笑").common === "zz9", "导入到另一台：按名字对号，对方已有同名的「搞笑」就指到对方那份（id 不一样也对得上）", JSON.stringify(got));
+    ok(!("common" in byName("QQ人")) && !("common" in byName("写实")) && byName("我自己的").common === "zz9", "包里写着不推荐的，导进来也是不推荐（同名的会被改成跟包里一样）；包里没有的本地规则不动");
+    const old = { _fmt: "ipe-image-pack", _v: 2, rules: [{ id: "o1", name: "我自己的", value: "MINE v2" }] };
+    b2.F("ipeImgPackImportText")(JSON.stringify(old), { force: true });
+    ok(b2.F("ipeGetRulePresets")().find(r => r.name === "我自己的").common === "zz9" && b2.F("ipeGetRulePresets")().find(r => r.name === "我自己的").value === "MINE v2", "旧版本导出的包没有这个字段：只换正文，本地的推荐不动");
+    ok(!!blk("QQ人") && !!blk("写实"), "包里的公共块照常导进来");
+})();
+
 console.log("\n" + "\u2500".repeat(46));
 console.log(fail === 0 ? `\u5168\u90E8\u901A\u8FC7 \u2705  ${pass} \u9879` : `${pass} \u901A\u8FC7 / ${fail} \u5931\u8D25 \u274C`);
 process.exit(fail === 0 ? 0 : 1);

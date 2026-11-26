@@ -4,7 +4,7 @@
  */
 
 const EXT_NAME = "image-prompt-extractor";
-var IPE_VERSION = "2.49.0";
+var IPE_VERSION = "2.50.0";
 /* 内置生图包裹（2.14.0）：默认模板、新建模板的初值、挂账剥标签的兜底，都认这一个。
    之前是 image###…###；老聊天里已经注入过的 image### 楼仍按 IPE_LEGACY_IMAGE_TEMPLATE 剥，不留脏正文。 */
 var IPE_DEFAULT_IMAGE_TEMPLATE = "<draw>{Description}</draw>";
@@ -89,6 +89,7 @@ const DEFAULTS = {
     commonBlocksJson: "[]",        // 2.23.0 公共块：[{id,name,value}]，模板的 common 字段指向其中一份
     activeCommonBlock: "",
     commonCardLockJson: "{}",      // 2.47.0 同上：这张卡锁定的公共块 id（"(none)" = 锁的是不挂）
+    gachaJson: "",         // 2.50.0 🎲 盲盒：{ "*": 通用那份, "<卡的键>": 这张卡自己那份 }，每份 { tpl, rule, common: fixed|follow|random, pt, pr, pc }；空 = 从没开过
     commonInUse: null,     // 2.46.0 现在挂的公共块：null = 还没定（升级后头一回载入时，按当时那个模板挂的那份定下来）/ "" = 不挂 / 公共块 id
     anchorPresetsJson: "",
     activeAnchorPreset: "anchor_1",
@@ -3871,6 +3872,7 @@ function ipeLedgerEstimateVisible() {
     return ipeElementShown(q("#ipe-ledger-size")) || ipeElementShown(q("#iped-ledger-size"));
 }
 function ipeLedgerRefreshVisibleUI() {
+    try { ipeGachaCatchUp(); } catch(eGa) {}   // 2.50.0 面板、抽屉、折叠刚打开：盲盒抽完没跟上的画风模板那几格，看得见了就跟上
     if (!ipeElementShown(q("#ipe-ledger-text")) && !ipeElementShown(q("#iped-ledger-text"))) return;
     ipeLedgerRefreshEditors();
     ipeLedgerRefreshEpPreview();
@@ -4451,10 +4453,9 @@ function ipeNameListText(items) {
     return names.length > 40 ? names.slice(0, 40).join("\n") + "\n…另 " + (names.length - 40) + " 个" : names.join("\n");
 }
 
-function ipeRefreshCommonEditors() {
-    var list = ipeGetCommonBlocks(), active = ipeGetActiveCommonId(), item = ipeGetCommonBlock(active);
-    var shown = ipeSortByName(list);
-    ["ipe-common-slot", "iped-common-slot"].forEach(function(id){ ipeFillSelect(id, shown, active); });
+/* 「挂这一份」按钮和「现在挂着」那句话：只看现在挂的是哪份、编辑框里看的是哪份（2.50.0 单拎出来：盲盒抽完只换了挂的那份，不用把几个下拉重填一遍） */
+function ipeRefreshCommonUseUI() {
+    var active = ipeGetActiveCommonId(), item = ipeGetCommonBlock(active);
     var useId = ipeCommonInUseId(), useBlk = ipeGetCommonBlock(useId);
     ["ipe-common-use", "iped-common-use"].forEach(function(id){
         var el = q("#" + id); if (!el) return;
@@ -4467,6 +4468,12 @@ function ipeRefreshCommonEditors() {
         el.textContent = (useBlk ? "现在挂着：「" + useBlk.name + "」" : "现在不挂公共块") + "。换画风不会动它，要换在「挂公共块」里选，或者在这儿点「挂这一份」；想让某张卡固定用哪份，在「挂公共块」下面锁到这张卡。"
             + (item && useId !== active ? "你正在看的「" + item.name + "」只是在编辑，没换挂的。" : "");
     });
+}
+function ipeRefreshCommonEditors() {
+    var list = ipeGetCommonBlocks(), active = ipeGetActiveCommonId(), item = ipeGetCommonBlock(active);
+    var shown = ipeSortByName(list);
+    ["ipe-common-slot", "iped-common-slot"].forEach(function(id){ ipeFillSelect(id, shown, active); });
+    ipeRefreshCommonUseUI();
     ["ipe-common-name", "iped-common-name"].forEach(function(id){
         var el = q("#" + id); if (!el || el === document.activeElement) return;
         el.value = item ? item.name : ""; el.disabled = !item;
@@ -4483,6 +4490,7 @@ function ipeRefreshTemplateCommonSelect() {
     var cur = ipeCommonInUseId();   // 2.46.0 不跟模板走了：换模板这格不变
     var opts = [{ id: "", name: "（不挂）" }].concat(ipeSortByName(ipeGetCommonBlocks()));
     ["ipe-template-common", "iped-template-common"].forEach(function(id){ ipeFillSelect(id, opts, cur); });
+    try { ipeRefreshRuleCommonSelect(); } catch(eRc) {}   // 2.50.0 公共块增删改名了：规则那边「推荐公共块」的下拉也跟上
 }
 
 /* ============================================================
@@ -4678,12 +4686,546 @@ function ipeCardLockRefreshUI() {
             b.disabled = !k;
         });
     });
+    try { ipeGachaRefreshUI(); } catch(eGa) {}   // 2.50.0 盲盒那一块（哪样锁着不抽、这张卡用哪份）
     try { ipeCardOverviewRefresh(); } catch(eOv) {}
 }
 /* 体检报告里那半句 */
 function ipeCardLockNote(kind) {
     var it = ipeCardLockedItem(kind); if (!it) return "";
     return ipeCardLockActive(kind).id === it.id ? "（🔒 这张卡锁的就是它）" : "（🔒 这张卡锁的是「" + (it.name || "") + "」，现在临时换了）";
+}
+
+/* ============================================================
+   🎲 盲盒（2.50.0）
+   画风、提取规则、公共块三样各自能开「随机」：每次提取前抽一次，抽到哪套用哪套。
+   从哪些里面抽，是自己一个个勾的（画风两百多个，不是每个都想进盲盒；规则也不是每条都适合随机）。
+   顺序固定：① 提取规则（开了随机就从勾的里面抽，没开就是现在这条）
+            ② 公共块：固定 = 不动；跟着规则 = 这条规则写了「推荐公共块」就换成它，没写就不动；随机 = 从勾的里面抽
+            ③ 画风（开了随机就从勾的里面抽）
+   规则是领头的：很多条规则可以推荐同一份公共块（古代搞笑、现代搞笑都推荐「搞笑」那份），也可以不推荐。
+   什么时候抽：自动提取、手动提取、重新生成，各抽一次；接口报错自动重试、只重提某一层、换画风重注入，都不重抽。
+   不抽的：锁在这张卡上的那一样（想抽先解锁）；正开着编辑框在改的那一样（抽了会把正在打的字写进另一套里）。
+   抽到的就是把「现在用的那套」换过去，跟手动在下拉里换一样，后面拼注入段、发请求走的全是原来的路；
+   只是不叫存盘：抽一次只改内存里的设置，不存设置、不存聊天，贴进楼里那一下跟不开盲盒一模一样。
+   三样都关着（默认）：gachaJson 是空的，第一行就回去了，什么都不碰。
+   配置按卡记：gachaJson = { "*": 通用那份, "<卡的键>": 这张卡自己那份 }；卡没有自己那份就用通用的。
+   ============================================================ */
+var IPE_GACHA_WHAT = { tpl: "画风", rule: "提取规则", common: "公共块" };
+var IPE_GACHA_POOL = { tpl: "pt", rule: "pr", common: "pc" };
+var IPE_GACHA_RAW = { tpl: "baseTemplatesJson", rule: "rulePresetsJson", common: "commonBlocksJson" };
+var IPE_GACHA_EDIT = { tpl: ["ipe-base-template", "ipe-template-name"], rule: ["ipe-extract-rules", "ipe-rule-name"] };
+var ipeGachaCache = null;        // { raw, map }：gachaJson 解析一次记着
+var ipeGachaListCache = {};      // 每样的 { raw, items, by }：只留 id / 名字 / 分组 / 推荐公共块，不留正文
+var ipeGachaLast = null;         // 最近一次提取抽到的：{ chat, floor, note }
+var ipeGachaHeld = null;         // 「现在抽一次」抽好留给下一次提取的：{ card, sig, res }
+var ipeGachaUiTimer = null, ipeGachaUiPending = null;
+var ipeGachaFollowed = "";       // 手动换规则时公共块跟着换成了哪份（总览那边的状态行要带一句）
+
+function ipeGachaMap() {
+    var raw = cfg().gachaJson;
+    if (!raw) return {};
+    if (ipeGachaCache && ipeGachaCache.raw === raw) return ipeGachaCache.map;
+    var m = ipeSafeJsonParse(raw, null);
+    if (!m || typeof m !== "object" || Array.isArray(m)) m = {};
+    ipeGachaCache = { raw: raw, map: m };
+    return m;
+}
+function ipeGachaNorm(c) {
+    c = (c && typeof c === "object") ? c : {};
+    function ids(a) { return Array.isArray(a) ? a.map(String) : []; }
+    return { tpl: c.tpl === true, rule: c.rule === true, common: (c.common === "follow" || c.common === "random") ? c.common : "fixed",
+             pt: ids(c.pt), pr: ids(c.pr), pc: ids(c.pc) };
+}
+function ipeGachaCardKey() { try { return ipeAnchorCardKey() || ""; } catch(e) { return ""; } }
+/* 这张卡有没有自己那份 */
+function ipeGachaOwn() { var k = ipeGachaCardKey(); return !!(k && ipeGachaMap()[k]); }
+/* 这张卡现在按哪份来：自己有就用自己的，没有用通用的 */
+function ipeGachaConf() {
+    if (!cfg().gachaJson) return ipeGachaNorm(null);
+    var m = ipeGachaMap(), k = ipeGachaCardKey();
+    return ipeGachaNorm((k && m[k]) || m["*"]);
+}
+function ipeGachaOn(conf) { conf = conf || ipeGachaConf(); return !!(conf.tpl || conf.rule || conf.common !== "fixed"); }
+function ipeGachaWrite(m) { saveCritical("gachaJson", JSON.stringify(m)); }
+function ipeGachaSave(conf) {
+    var m = JSON.parse(JSON.stringify(ipeGachaMap())), k = ipeGachaCardKey();
+    m[(k && m[k]) ? k : "*"] = ipeGachaNorm(conf);
+    ipeGachaWrite(m);
+}
+/* 这张卡单独一份：开 = 把通用那份抄一份给这张卡，以后在这张卡上改的只管这张卡；关 = 删掉，回去用通用的 */
+function ipeGachaSetOwn(on) {
+    var k = ipeGachaCardKey(); if (!k) return false;
+    var m = JSON.parse(JSON.stringify(ipeGachaMap()));
+    if (on) { if (!m[k]) m[k] = ipeGachaNorm(m["*"]); } else delete m[k];
+    ipeGachaWrite(m);
+    return true;
+}
+/* 某一样现有的那些（不带正文）。列表原文没变就用记着的：画风两百多套、每套几千字，不能每抽一次都整份解析 */
+function ipeGachaItems(kind) {
+    var raw = cfg()[IPE_GACHA_RAW[kind]], hit = ipeGachaListCache[kind];
+    if (hit && raw && hit.raw === raw) return hit;
+    var list = kind === "tpl" ? ipeGetBaseTemplates() : kind === "rule" ? ipeGetRulePresets() : ipeGetCommonBlocks();
+    var by = {}, items = list.map(function(it){
+        var o = { id: it.id, name: it.name || "" };
+        if (kind === "rule") o.common = it.common || "";
+        if (kind === "tpl") o.group = ipeTplGroupOf(it);
+        by[it.id] = o;
+        return o;
+    });
+    return (ipeGachaListCache[kind] = { raw: raw, items: items, by: by });
+}
+/* 勾了的里面现在还在的那些 */
+function ipeGachaPool(kind, conf) {
+    var by = ipeGachaItems(kind).by;
+    return (conf || ipeGachaConf())[IPE_GACHA_POOL[kind]].filter(function(id){ return !!by[id]; });
+}
+function ipeGachaLocked(kind) {
+    try { var k = ipeGachaCardKey(); return !!(k && ipeCardLockMap(kind)[k] && ipeCardLockedItem(kind)); } catch(e) { return false; }
+}
+/* 这一样的编辑框是不是正开着（光标在里面，或者放大编辑正开着它）：这时候换「现在用的那套」，接着打的字就写进另一套里了 */
+function ipeGachaEditing(kind) {
+    var ids = IPE_GACHA_EDIT[kind]; if (!ids) return false;
+    try {
+        var d = ipeRootDocument(), a = d.activeElement || document.activeElement;
+        var id = a ? String(a.id || "").replace(/^iped-/, "ipe-") : "";
+        var ov = d.getElementById("ipe-zoom-overlay");
+        if (ov && ov.__ipeZid) id = ov.__ipeZid;
+        return ids.indexOf(id) >= 0;
+    } catch(e) { return false; }
+}
+/* 从 pool 里抽一个。两个以上就不连着抽到现在这个（盲盒连开两个一样的没意思） */
+function ipeGachaPick(pool, cur) {
+    if (!pool.length) return "";
+    var c = pool.length > 1 ? pool.filter(function(id){ return id !== cur; }) : pool;
+    return c[Math.floor(Math.random() * c.length)] || c[0];
+}
+function ipeGachaSig() { var c = cfg(); return [c.activeRulePreset, c.commonInUse, c.activeBaseTemplate].join("|"); }
+/* 抽一次，把抽到的换成「现在用的」。只改内存里的设置，不叫任何存盘。
+   返回 { parts: 这次定下来的几样, skip: 开了随机但没抽的原因, changed: { 哪样真的换了 } }；三样都关着返回 null。 */
+function ipeGachaDraw() {
+    if (!cfg().gachaJson) return null;   // 从没开过：一步都不多走
+    var conf = ipeGachaConf();
+    if (!ipeGachaOn(conf)) return null;
+    try { ipeCardLockSync(); } catch(eK) {}
+    var c = cfg(), parts = [], skip = [], changed = {};
+    function set(kind, key, id) { if (String(c[key] == null ? "" : c[key]) !== id) { c[key] = id; changed[kind] = true; } }
+    function blocked(kind) { return ipeGachaLocked(kind) ? "锁在这张卡上" : (ipeGachaEditing(kind) ? "正在编辑" : ""); }
+    function roll(kind, key, label) {
+        var why = blocked(kind);
+        if (why) { skip.push(IPE_GACHA_WHAT[kind] + why + "，没抽"); return; }
+        var pool = ipeGachaPool(kind, conf);
+        if (!pool.length) { skip.push(IPE_GACHA_WHAT[kind] + "一个都没勾，没抽"); return; }
+        var id = ipeGachaPick(pool, String(c[key] || ""));
+        set(kind, key, id);
+        parts.push(label + "「" + ipeGachaItems(kind).by[id].name + "」");
+    }
+    // ① 提取规则
+    if (conf.rule) roll("rule", "activeRulePreset", "规则");
+    // ② 公共块
+    if (conf.common === "random") roll("common", "commonInUse", "公共块");
+    else if (conf.common === "follow") {
+        if (ipeGachaLocked("common")) skip.push("公共块锁在这张卡上，没跟");
+        else {
+            var rules = ipeGachaItems("rule"), r = rules.by[c.activeRulePreset] || rules.items[0];
+            var blk = r && r.common ? ipeGachaItems("common").by[r.common] : null;
+            if (blk) { set("common", "commonInUse", blk.id); parts.push("公共块「" + blk.name + "」"); }   // 这条规则没推荐：不动
+        }
+    }
+    // ③ 画风
+    if (conf.tpl) roll("tpl", "activeBaseTemplate", "画风");
+    return { parts: parts, skip: skip, changed: changed };
+}
+function ipeGachaNote(r) {
+    if (!r) return "";
+    return (r.parts.length ? "（🎲 " + r.parts.join(" · ") + "）" : "") + (r.skip.length ? "（🎲 " + r.skip.join("；") + "）" : "");
+}
+/* 提取开头叫的。返回状态行上要带的那半句 */
+function ipeGachaBeforeExtract(floorNo) {
+    var held = ipeGachaHeld; ipeGachaHeld = null;
+    if (!cfg().gachaJson) { ipeGachaLast = null; return ""; }
+    var r = (held && held.card === ipeGachaCardKey() && held.sig === ipeGachaSig() && ipeGachaOn()) ? held.res : ipeGachaDraw();   // 刚才手动抽好的那一手还原样摆着：就用它，不再抽
+    if (!r) { ipeGachaLast = null; return ""; }
+    var any = false; for (var k in r.changed) any = true;
+    if (any && r !== (held && held.res)) ipeGachaUiLater(r.changed);
+    var note = ipeGachaNote(r);
+    ipeGachaLast = { chat: ipeChatKey(), floor: floorNo, note: note };
+    if (note) ipeLog("生图", "🎲 第 " + floorNo + " 楼：" + (r.parts.length ? "抽到 " + r.parts.join(" · ") : "") + (r.skip.length ? (r.parts.length ? "；" : "") + r.skip.join("；") : ""));
+    return note;
+}
+/* 重试的那次不重抽，状态行还带着头一次抽到的 */
+function ipeGachaRetryNote(floorNo) {
+    return (ipeGachaLast && ipeGachaLast.floor === floorNo && ipeGachaLast.chat === ipeChatKey()) ? ipeGachaLast.note : "";
+}
+/* 抽完把下拉、编辑框跟过去。不在抽的那一下做：请求先发出去，隔一小会儿再动界面。 */
+function ipeGachaUiLater(changed) {
+    ipeGachaUiPending = Object.assign(ipeGachaUiPending || {}, changed);
+    if (ipeGachaUiTimer) return;
+    ipeGachaUiTimer = setTimeout(function(){ ipeGachaUiTimer = null; ipeGachaFlushUI(); }, 250);
+}
+/* 抽完界面怎么跟：列表没变，变的只是选中了哪个。所以不重建下拉（画风两百多套，四个下拉重填一遍很重），只把选中项拨过去；
+   规则、公共块东西少，名字和正文当场跟上；画风的模板名、正文、分组那几格要把整份画风解析一遍，等这一块看得见的时候再跟（ipeGachaCatchUp）。
+   force = 连光标所在的那个编辑框也写（人刚点进去、还没打字的那一下用：不然框里还是上一套的字，一打就存进新抽到的那套里）。 */
+var ipeGachaStale = { tpl: false };
+function ipeGachaSetSel(id, v) {
+    var el = q("#" + id); if (!el) return;
+    try { if (el.ownerDocument.activeElement === el) return; } catch(e) {}   // 正点开着的不碰
+    if (el.value !== v) el.value = v;
+    if ("__ipeVal" in el) el.__ipeVal = el.value === v ? v : null;   // 总览里的下拉自己记着选中的是谁
+}
+function ipeGachaFlushUI(force) {
+    var ch = ipeGachaUiPending; ipeGachaUiPending = null;
+    if (ipeGachaUiTimer) { clearTimeout(ipeGachaUiTimer); ipeGachaUiTimer = null; }
+    if (ch) {
+        var c = cfg(), act = null; try { act = ipeRootDocument().activeElement; } catch(e0) {}
+        if (ch.rule) {
+            try {
+                var rid = String(c.activeRulePreset || ""), r = null;
+                ipeGetRulePresets().forEach(function(x){ if (x.id === rid) r = x; });
+                ["ipe-rule-slot", "iped-rule-slot", "ipe-card-sel-rule"].forEach(function(id){ ipeGachaSetSel(id, rid); });
+                if (r) {
+                    [["rule-name", r.name], ["extract-rules", r.value]].forEach(function(f){
+                        ["ipe-", "iped-"].forEach(function(p){ var el = q("#" + p + f[0]); if (el && (force || el !== act) && el.value !== f[1]) el.value = f[1] || ""; });
+                    });
+                    var rb = (r.common && ipeGetCommonBlock(r.common)) ? r.common : "";
+                    ["ipe-rule-common", "iped-rule-common"].forEach(function(id){ ipeGachaSetSel(id, rb); });
+                }
+            } catch(e1) {}
+        }
+        if (ch.common) {
+            var cid = ipeCommonInUseId();
+            ["ipe-template-common", "iped-template-common", "ipe-card-sel-common"].forEach(function(id){ ipeGachaSetSel(id, cid); });
+            try { ipeRefreshCommonUseUI(); } catch(e2) {}
+        }
+        if (ch.tpl) {
+            var tid = String(c.activeBaseTemplate || "");
+            ["ipe-template-slot", "iped-template-slot", "ipe-reinject-tpl", "iped-reinject-tpl", "ipe-card-sel-tpl"].forEach(function(id){ ipeGachaSetSel(id, tid); });
+            ipeGachaStale.tpl = true;
+        }
+    }
+    ipeGachaCatchUp(force);
+    return !!ch;
+}
+/* 画风模板那一块（模板名、正文、分组、按分组筛过的下拉）还停在上一套：这一块看得见了、或者人要往里打字了，就整面刷一次 */
+function ipeGachaCatchUp(force) {
+    if (!ipeGachaStale.tpl) return false;
+    if (!force && !ipeElementShown(q("#ipe-base-template")) && !ipeElementShown(q("#iped-base-template"))) return false;
+    ipeGachaStale.tpl = false;
+    try { ipeRefreshTemplateEditors(); } catch(e) {}
+    if (force) {
+        try {
+            var t = ipeGetActiveTemplateItem();
+            [["base-template", t.value], ["template-name", t.name]].forEach(function(f){
+                ["ipe-", "iped-"].forEach(function(p){ var el = q("#" + p + f[0]); if (el && el.value !== f[1]) el.value = f[1] || ""; });
+            });
+        } catch(e3) {}
+    }
+    return true;
+}
+/* 「🎲 现在抽一次」：当场抽、当场换，下一次提取就用这一手（不再重抽） */
+function ipeGachaNow() {
+    if (processing) { setStatus("正在提取，等这次完了再抽", "#c9a227"); return false; }
+    var conf = ipeGachaConf();
+    if (!ipeGachaOn(conf)) { setStatus("盲盒三样都关着：先打开至少一样的随机，再抽", "#c9a227"); return false; }
+    var r = ipeGachaDraw();
+    ipeGachaUiPending = Object.assign(ipeGachaUiPending || {}, r.changed); ipeGachaFlushUI();
+    if (!r.parts.length) { setStatus("🎲 这次什么都没抽：" + r.skip.join("；"), "#c9a227"); return false; }
+    ipeGachaHeld = { card: ipeGachaCardKey(), sig: ipeGachaSig(), res: r };
+    setStatus("🎲 抽好了：" + r.parts.join(" · ") + "。下一次提取（或重新生成）就用这一手，不再重抽" + (r.skip.length ? "（" + r.skip.join("；") + "）" : ""), "#6ec577");
+    ipeLog("生图", "🎲 手动抽了一次：" + r.parts.join(" · "));
+    return true;
+}
+/* 公共块「跟着规则」：手动换了规则、改了规则的推荐、刚切到「跟着规则」，当场跟一次（提取时还会再核一遍）。
+   这是人手点的，跟手动换公共块一样存设置。返回换过去的那份，没换返回 null。 */
+function ipeGachaFollowRule() {
+    ipeGachaFollowed = "";
+    if (!cfg().gachaJson) return null;
+    if (ipeGachaConf().common !== "follow" || ipeGachaLocked("common")) return null;
+    var r = ipeGetActiveRuleItem(), blk = r && r.common ? ipeGetCommonBlock(r.common) : null;
+    if (!blk || ipeCommonInUseId() === blk.id) return null;
+    saveCritical("commonInUse", blk.id);
+    try { ipeRefreshCommonEditors(); } catch(e) {}
+    ipeGachaFollowed = blk.name || "";
+    return blk;
+}
+/* 提取规则的「推荐公共块」 */
+function ipeSetRuleCommon(id) {
+    var list = ipeGetRulePresets(), active = ipeGetActiveRuleId(), blk = ipeGetCommonBlock(id);
+    for (var i = 0; i < list.length; i++) if (list[i].id === active) { if (blk) list[i].common = blk.id; else delete list[i].common; break; }
+    ipeSaveRulePresets(list);
+}
+function ipeRefreshRuleCommonSelect() {
+    var it = ipeGetActiveRuleItem() || {}, blk = ipeGetCommonBlock(it.common);
+    var opts = [{ id: "", name: "（不推荐）" }].concat(ipeSortByName(ipeGetCommonBlocks()));
+    ["ipe-rule-common", "iped-rule-common"].forEach(function(id){ ipeFillSelect(id, opts, blk ? blk.id : ""); });
+}
+/* 「这张卡」总览里那半句：这一行是不是在盲盒里 */
+function ipeGachaTip(kind) {
+    if (!cfg().gachaJson || !IPE_GACHA_POOL[kind]) return "";
+    var conf = ipeGachaConf(), mode = kind === "common" ? conf.common : (conf[kind] ? "random" : "fixed");
+    if (mode === "fixed") return "";
+    if (ipeGachaLocked(kind)) return "🎲 盲盒开着，但它锁在这张卡上，不抽";
+    if (mode === "follow") return "🎲 跟着提取规则换";
+    var n = ipeGachaPool(kind, conf).length;
+    return n ? "🎲 每次提取从 " + n + " 个里抽" : "🎲 开了随机，但一个都没勾";
+}
+/* 体检报告里那一行 */
+function ipeGachaDiag() {
+    var conf = ipeGachaConf();
+    if (!ipeGachaOn(conf)) return "关着";
+    var bits = [];
+    ["rule", "common", "tpl"].forEach(function(kind){
+        var mode = kind === "common" ? conf.common : (conf[kind] ? "random" : "fixed");
+        if (mode === "fixed") return;
+        bits.push(IPE_GACHA_WHAT[kind] + (mode === "follow" ? " 跟着规则" : " 随机（勾了 " + ipeGachaPool(kind, conf).length + " 个）") + (ipeGachaLocked(kind) ? "（🔒 锁着不抽）" : ""));
+    });
+    return bits.join("｜") + "｜" + (ipeGachaOwn() ? "这张卡自己那份" : "通用那份") + (ipeGachaLast && ipeGachaLast.note ? "｜上一次：第 " + ipeGachaLast.floor + " 楼" + ipeGachaLast.note : "");
+}
+
+/* 后悔药那边：记一笔时带上这次用的画风、公共块（盲盒开着才带）；换回去时一起换回当时的 */
+function ipeGachaStamp() {
+    if (!cfg().gachaJson || !ipeGachaOn()) return null;
+    return { t: String(cfg().activeBaseTemplate || ""), c: ipeCommonInUseId() };
+}
+function ipeGachaRestore(it) {
+    if (!it || it.t == null) return "";
+    var c = cfg(), said = [], ch = {};
+    var t = ipeGachaItems("tpl").by[it.t];
+    if (t && c.activeBaseTemplate !== t.id) { c.activeBaseTemplate = t.id; ch.tpl = true; said.push("画风「" + t.name + "」"); }
+    var cid = String(it.c || ""), blk = cid ? ipeGachaItems("common").by[cid] : null;
+    if ((blk || !cid) && ipeCommonInUseId() !== cid) { c.commonInUse = cid; ch.common = true; said.push(blk ? "公共块「" + blk.name + "」" : "不挂公共块"); }
+    if (!said.length) return "";
+    ipeGachaHeld = null;
+    ipeGachaUiPending = Object.assign(ipeGachaUiPending || {}, ch); ipeGachaFlushUI();
+    return "（" + said.join("、") + "也换回当时的）";
+}
+/* 抽完到界面跟过去之间有一小会儿：这会儿人点进画风 / 规则的编辑框，先把界面跟上再让他打字 */
+function ipeGachaBindFocus() {
+    var d = ipeRootDocument(); if (d.__ipeGachaFocus) return; d.__ipeGachaFocus = true;
+    d.addEventListener("focusin", function(ev){
+        if (!ipeGachaUiPending && !ipeGachaStale.tpl) return;
+        var id = ev.target ? String(ev.target.id || "").replace(/^iped-/, "ipe-") : "";
+        if (IPE_GACHA_EDIT.tpl.indexOf(id) >= 0 || IPE_GACHA_EDIT.rule.indexOf(id) >= 0) ipeGachaFlushUI(true);
+    }, true);
+}
+/* ---- 盲盒的界面：工作台里一个折叠（浮窗、抽屉各一份），勾选用放大编辑那个全屏弹层 ---- */
+function ipeGachaPut(el, t) {
+    if (!el || el.__ipeTxt === t) return;
+    if (el.tagName === "INPUT") el.value = t; else el.textContent = t;
+    el.__ipeTxt = t;
+}
+function ipeGachaBuild(d, p, panel) {
+    var f = ipeUiFold(d, p + "-gacha", "🎲 盲盒", false);
+    f.fold.id = p + "-gacha"; f.fold.classList.add("ipe-gacha");
+    var b = f.body;
+    function hint(id, text) {
+        var h = d.createElement("div"); if (id) h.id = id;
+        if (panel) h.className = "ipe-hint"; else h.style.cssText = "color:#888;font-size:12px;margin:4px 0";
+        h.style.whiteSpace = "pre-line"; h.textContent = text || ""; b.appendChild(h); return h;
+    }
+    function btn(id, text) {
+        var x = d.createElement(panel ? "button" : "input"); x.id = id; x.type = "button";
+        if (panel) { x.className = "ipe-btn"; x.textContent = text; } else { x.className = "menu_button"; x.value = text; }
+        x.style.margin = "0"; return x;
+    }
+    function wide(x) { x.style.flex = "1 1 100%"; x.style.whiteSpace = "nowrap"; return x; }   // 挑选按钮单独占一整行：字多（勾了几个 / 共几个），跟开关挤一行会折成三行
+    function row() { var r = d.createElement("div"); r.className = "ipe-gacha-row"; r.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0"; b.appendChild(r); return r; }
+    function check(id, text) {
+        var l = d.createElement("label"); l.style.cssText = "display:flex;align-items:center;gap:6px;flex-direction:row;flex:1 1 auto;margin:0";
+        var c = d.createElement("input"); c.type = "checkbox"; c.id = id;
+        l.appendChild(d.createTextNode(text + " ")); l.appendChild(c); return l;
+    }
+    hint("", "每次提取前先抽一次：提取规则 → 公共块 → 画风。从哪些里面抽，自己勾。三样都关着就跟平时一样。");
+    var r1 = row(); r1.appendChild(check(p + "-gacha-rule", "① 提取规则随机")); r1.appendChild(wide(btn(p + "-gacha-pick-rule", "挑规则")));
+    var r2 = row(), l2 = d.createElement("label"); l2.style.cssText = "display:flex;align-items:center;gap:6px;flex-direction:row;flex:1 1 auto;margin:0;min-width:0";
+    var s2 = d.createElement("select"); s2.id = p + "-gacha-common"; if (!panel) s2.className = "text_pole"; s2.style.cssText = "flex:1 1 auto;min-width:0;margin:0";
+    [["fixed", "固定：用我选的那份"], ["follow", "跟着规则：用规则推荐的那份"], ["random", "随机：从勾的里面抽"]].forEach(function(o){
+        var op = d.createElement("option"); op.value = o[0]; op.textContent = o[1]; s2.appendChild(op);
+    });
+    var t2 = d.createElement("span"); t2.textContent = "② 公共块"; t2.style.cssText = "flex:0 0 auto;white-space:nowrap"; l2.appendChild(t2); l2.appendChild(s2); r2.appendChild(l2); r2.appendChild(wide(btn(p + "-gacha-pick-common", "挑公共块")));
+    var r3 = row(); r3.appendChild(check(p + "-gacha-tpl", "③ 画风随机")); r3.appendChild(wide(btn(p + "-gacha-pick-tpl", "挑画风")));
+    var r4 = row(); r4.appendChild(check(p + "-gacha-own", "这张卡单独一份"));
+    var r5 = row(); r5.appendChild(wide(btn(p + "-gacha-now", "🎲 现在抽一次")));
+    hint(p + "-gacha-info", "");
+
+    function done(msg, color) { try { ipeCardLockRefreshUI(); } catch(e) {} if (msg) setStatus(msg, color || "#6ec577"); }
+    ["rule", "tpl"].forEach(function(kind){
+        var c = b.querySelector("#" + p + "-gacha-" + kind);
+        c.addEventListener("change", function(){
+            var conf = ipeGachaConf(); conf[kind] = !!c.checked; ipeGachaSave(conf);
+            var n = ipeGachaPool(kind, conf).length, what = IPE_GACHA_WHAT[kind];
+            if (!c.checked) done("🎲 " + what + "不随机了：下拉里选的是哪套就用哪套");
+            else if (!n) { done("🎲 " + what + "随机开了，但还一个都没勾：先勾几个", "#c9a227"); ipeGachaPickerOpen(kind); }
+            else done("🎲 " + what + "随机开了：每次提取从勾的 " + n + " 个里抽");
+        });
+    });
+    s2.addEventListener("change", function(){
+        var conf = ipeGachaConf(); conf.common = s2.value; ipeGachaSave(conf); conf = ipeGachaConf();
+        if (conf.common === "follow") {
+            var blk = ipeGachaFollowRule();
+            done("🎲 公共块跟着规则：用的那条规则推荐了哪份就挂哪份，没推荐就不动" + (blk ? "（现在这条推荐的是「" + blk.name + "」，已经换过去了）" : ""));
+        } else if (conf.common === "random") {
+            var n = ipeGachaPool("common", conf).length;
+            if (!n) { done("🎲 公共块随机开了，但还一个都没勾：先勾几个", "#c9a227"); ipeGachaPickerOpen("common"); }
+            else done("🎲 公共块随机开了：每次提取从勾的 " + n + " 个里抽");
+        } else done("🎲 公共块固定：你挂的是哪份就用哪份");
+    });
+    ["rule", "common", "tpl"].forEach(function(kind){
+        b.querySelector("#" + p + "-gacha-pick-" + kind).addEventListener("click", function(){ ipeGachaPickerOpen(kind); });
+    });
+    var own = b.querySelector("#" + p + "-gacha-own");
+    own.addEventListener("change", function(){
+        var label = ipeAnchorCardLabel() || "这张卡";
+        if (!ipeGachaSetOwn(!!own.checked)) { own.checked = false; done("先打开一张角色卡的聊天", "#d4726a"); return; }
+        done(own.checked ? "🎲 「" + label + "」有自己的盲盒设置了：先照通用那份抄了一份，以后在这张卡上改的只管这张卡"
+                         : "🎲 「" + label + "」不单独设了：回去用通用那份");
+    });
+    b.querySelector("#" + p + "-gacha-now").addEventListener("click", function(){ ipeGachaNow(); });
+    return f.fold;
+}
+function ipeGachaRefreshUI() {
+    var has = false; ["ipe", "iped"].forEach(function(p){ if (q("#" + p + "-gacha")) has = true; });
+    if (!has) return;
+    var conf = ipeGachaConf(), on = ipeGachaOn(conf), k = ipeGachaCardKey(), own = ipeGachaOwn(), label = ipeAnchorCardLabel() || "这张卡";
+    var cnt = {}, tot = {}, lock = {}, mode = { rule: conf.rule ? "random" : "fixed", common: conf.common, tpl: conf.tpl ? "random" : "fixed" };
+    ["rule", "common", "tpl"].forEach(function(kind){
+        tot[kind] = ipeGachaItems(kind).items.length; cnt[kind] = ipeGachaPool(kind, conf).length;
+        lock[kind] = mode[kind] !== "fixed" && ipeGachaLocked(kind);
+    });
+    var bits = [], lines = [];
+    if (mode.rule === "random") bits.push("规则随机");
+    if (mode.common !== "fixed") bits.push(mode.common === "follow" ? "公共块跟着规则" : "公共块随机");
+    if (mode.tpl === "random") bits.push("画风随机");
+    if (!on) lines.push("三样都关着：跟平时一样，下拉里选的是哪套就用哪套。");
+    else {
+        lines.push("每次提取（自动、手动、重新生成）前抽一次，抽到什么会写在状态行上。");
+        ["rule", "common", "tpl"].forEach(function(kind){
+            var what = IPE_GACHA_WHAT[kind];
+            if (lock[kind]) lines.push("🔒 " + what + "锁在这张卡上，不" + (mode[kind] === "follow" ? "跟" : "抽") + "；想让它动，先去解锁。");
+            else if (mode[kind] === "random" && !cnt[kind]) lines.push("⚠ " + what + "开了随机，但一个都没勾：点「挑" + (kind === "rule" ? "规则" : what) + "」勾几个，不然不抽。");
+        });
+        if (mode.common === "follow") lines.push("公共块跟着规则：用的那条规则写了「推荐公共块」就换成它，没写就不动。推荐哪份，在下面「提取规则」里每条规则自己选。");
+        lines.push("开着随机的那几样，手动选的只管到下一次提取之前；想固定用某一个，把它的随机关掉，或者把它锁到这张卡。");
+    }
+    lines.push(!k ? "没有打开角色卡：改的是通用那份。" : (own ? "现在改的是「" + label + "」自己这份，别的卡不受影响。" : "现在改的是通用那份：没单独设过的卡都按它来。"));
+    var title = on ? "🎲 盲盒 · " + bits.join(" · ") : "🎲 盲盒（随机抽画风 / 规则 / 公共块）· 关着", info = lines.join("\n");
+    ["ipe", "iped"].forEach(function(p){
+        var box = q("#" + p + "-gacha"); if (!box) return;
+        if (!box.__ipe) {
+            box.__ipe = { sum: box.querySelector(":scope > summary") };
+            ["rule", "tpl", "common", "own", "now", "info", "pick-rule", "pick-common", "pick-tpl"].forEach(function(s){ box.__ipe[s] = box.querySelector("#" + p + "-gacha-" + s); });
+        }
+        var e = box.__ipe;
+        ipeGachaPut(e.sum, title); ipeGachaPut(e.info, info);
+        if (e.rule.checked !== conf.rule) e.rule.checked = conf.rule;
+        if (e.tpl.checked !== conf.tpl) e.tpl.checked = conf.tpl;
+        if (e.common.value !== conf.common && e.common.ownerDocument.activeElement !== e.common) e.common.value = conf.common;
+        if (e.own.checked !== own) e.own.checked = own;
+        if (e.own.disabled !== !k) e.own.disabled = !k;
+        ipeGachaPut(e["pick-rule"], "挑规则（勾了 " + cnt.rule + " / 共 " + tot.rule + "）");
+        ipeGachaPut(e["pick-common"], "挑公共块（勾了 " + cnt.common + " / 共 " + tot.common + "）");
+        ipeGachaPut(e["pick-tpl"], "挑画风（勾了 " + cnt.tpl + " / 共 " + tot.tpl + "）");
+        var showC = conf.common === "random" ? "" : "none";
+        if (e["pick-common"].style.display !== showC) e["pick-common"].style.display = showC;
+    });
+}
+/* 勾选弹层：借放大编辑那个全屏弹层的壳（皮肤、层级、关法都现成）。画风按分组排，能整组勾；名字能搜；全选 / 全不选只管搜出来的那些。
+   点「完成」、点遮罩、按 Esc 都算数：关的时候存一次。 */
+function ipeGachaPickerOpen(kind) {
+    var d = ipeRootDocument(), conf = ipeGachaConf(), src = ipeGachaItems(kind), what = IPE_GACHA_WHAT[kind];
+    var sel = {}, before = ipeGachaPool(kind, conf); before.forEach(function(id){ sel[id] = true; });
+    var ta = d.createElement("textarea");
+    ipeZoomOpen(ta);
+    var ov = d.getElementById("ipe-zoom-overlay"); if (!ov) return false;
+    ov.__ipeZid = "ipe-gacha-pick-" + kind;
+    var big = ov.querySelector(".ipe-zoom-ta"), close = ov.querySelector(".ipe-zoom-close"), count = ov.querySelector(".ipe-zoom-count");
+    var cp = ov.querySelector(".ipe-zoom-copy"), clr = ov.querySelector(".ipe-zoom-clear"), title = ov.querySelector(".ipe-zoom-title");
+    if (cp) cp.style.display = "none"; if (clr) clr.style.display = "none";
+    big.style.display = "none";
+    if (title) title.textContent = "🎲 进盲盒的" + what;
+    var bar = d.createElement("div"); bar.className = "ipe-gacha-bar";
+    bar.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 12px 0;flex:0 0 auto";
+    var find = d.createElement("input"); find.type = "search"; find.className = "ipe-gacha-find"; find.placeholder = "搜名字";
+    find.style.cssText = "flex:1 1 120px;min-width:0;font-size:16px;padding:6px 10px;border-radius:8px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font-family:inherit;box-sizing:border-box";   // 16px：iPhone 上点进去不会把页面放大
+    function mini(cls, text) { var x = d.createElement("button"); x.type = "button"; x.className = cls; x.textContent = text; x.style.cssText = close.style.cssText; return x; }
+    var all = mini("ipe-gacha-all", "全选"), none = mini("ipe-gacha-none", "全不选");
+    bar.appendChild(find); bar.appendChild(all); bar.appendChild(none);
+    var list = d.createElement("div"); list.className = "ipe-gacha-list";
+    list.style.cssText = "flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;margin:8px 12px 12px;font-size:14px;line-height:1.5";
+    big.parentNode.insertBefore(bar, big); big.parentNode.insertBefore(list, big);
+
+    var rows = [], groups = [], blocks = kind === "rule" ? ipeGachaItems("common").by : null;
+    function addRow(it, g) {
+        var lab = d.createElement("label"); lab.className = "ipe-gacha-item";
+        lab.style.cssText = "display:flex;align-items:flex-start;gap:8px;padding:8px 2px;border-bottom:1px solid rgba(128,128,128,.22);cursor:pointer;margin:0" + (g ? ";padding-left:14px" : "");
+        var c = d.createElement("input"); c.type = "checkbox"; c.setAttribute("data-id", it.id); c.checked = !!sel[it.id];
+        c.style.cssText = "flex:0 0 auto;width:20px;height:20px;margin:1px 0 0";
+        var tx = d.createElement("span"); tx.style.cssText = "flex:1 1 auto;min-width:0;overflow-wrap:anywhere"; tx.textContent = it.name || "（没起名）";
+        lab.appendChild(c); lab.appendChild(tx);
+        if (blocks && it.common && blocks[it.common]) {
+            var rec = d.createElement("span"); rec.className = "ipe-gacha-rec"; rec.style.cssText = "flex:0 1 auto;font-size:12px;opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%";
+            rec.textContent = "→ " + blocks[it.common].name; rec.title = "这条规则推荐的公共块"; lab.appendChild(rec);
+        }
+        list.appendChild(lab);
+        var r = { id: it.id, name: String(it.name || "").toLowerCase(), el: lab, box: c, g: g }; rows.push(r); if (g) g.rows.push(r);
+    }
+    var sorted = ipeSortByName(src.items);
+    var grouped = kind === "tpl" && sorted.some(function(it){ return !!it.group; });
+    if (grouped) {
+        var names = [], by = {};
+        sorted.forEach(function(it){ var g = it.group || ""; if (!by[g]) { by[g] = []; names.push(g); } by[g].push(it); });
+        var order = ipeSortByName(names.filter(Boolean).map(function(g){ return { id: g, name: g }; })).map(function(x){ return x.id; });
+        if (by[""]) order.push("");
+        order.forEach(function(gn){
+            var head = d.createElement("label"); head.className = "ipe-gacha-group";
+            head.style.cssText = "display:flex;align-items:center;gap:8px;padding:9px 2px 7px;border-bottom:1px solid rgba(128,128,128,.4);cursor:pointer;font-weight:600;margin:6px 0 0";
+            var c = d.createElement("input"); c.type = "checkbox"; c.setAttribute("data-group", gn); c.style.cssText = "flex:0 0 auto;width:20px;height:20px;margin:0";
+            var tx = d.createElement("span"); tx.style.cssText = "flex:1 1 auto;min-width:0";
+            head.appendChild(c); head.appendChild(tx); list.appendChild(head);
+            var g = { name: gn, head: head, box: c, text: tx, rows: [] }; groups.push(g);
+            by[gn].forEach(function(it){ addRow(it, g); });
+        });
+    } else sorted.forEach(function(it){ addRow(it, null); });
+    if (!rows.length) { var em = d.createElement("div"); em.style.cssText = "opacity:.7;padding:12px 2px"; em.textContent = "还没有" + what + "，先去建几个。"; list.appendChild(em); }
+
+    function shown(r) { return r.el.style.display !== "none"; }
+    function upd() {
+        var n = 0; rows.forEach(function(r){ if (sel[r.id]) n++; });
+        if (count) { count.style.display = ""; count.textContent = "勾了 " + n + " / 共 " + rows.length; }
+        groups.forEach(function(g){
+            var vis = g.rows.filter(shown), on = 0; vis.forEach(function(r){ if (sel[r.id]) on++; });
+            var tot = 0; g.rows.forEach(function(r){ if (sel[r.id]) tot++; });
+            g.box.checked = vis.length > 0 && on === vis.length; g.box.indeterminate = on > 0 && on < vis.length;
+            g.text.textContent = (g.name || "未分组") + "（" + tot + " / " + g.rows.length + "）";
+            g.head.style.display = vis.length ? "flex" : "none";
+        });
+    }
+    function setRows(list2, v) { list2.forEach(function(r){ if (v) sel[r.id] = true; else delete sel[r.id]; r.box.checked = !!v; }); upd(); }
+    find.addEventListener("input", function(){
+        var kw = String(find.value || "").trim().toLowerCase();
+        rows.forEach(function(r){ r.el.style.display = (!kw || r.name.indexOf(kw) >= 0) ? "flex" : "none"; });
+        upd();
+    });
+    all.addEventListener("click", function(){ setRows(rows.filter(shown), true); });
+    none.addEventListener("click", function(){ setRows(rows.filter(shown), false); });
+    list.addEventListener("change", function(ev){
+        var t = ev.target; if (!t || t.type !== "checkbox") return;
+        if (t.hasAttribute("data-group")) {
+            var gn = t.getAttribute("data-group");
+            groups.forEach(function(g){ if (g.name === gn) setRows(g.rows.filter(shown), !!t.checked); });
+            return;
+        }
+        var id = t.getAttribute("data-id"); if (t.checked) sel[id] = true; else delete sel[id];
+        upd();
+    });
+    ta.addEventListener("change", function(){   // 关弹层时补发的那一下：存
+        var pool = src.items.filter(function(it){ return !!sel[it.id]; }).map(function(it){ return it.id; });
+        if (pool.join("\n") !== before.join("\n")) { var c2 = ipeGachaConf(); c2[IPE_GACHA_POOL[kind]] = pool; ipeGachaSave(c2); }
+        try { ipeCardLockRefreshUI(); } catch(e) {}
+        var on = kind === "common" ? ipeGachaConf().common === "random" : ipeGachaConf()[kind];
+        setStatus("🎲 进盲盒的" + what + "：勾了 " + pool.length + " 个" + (!pool.length ? (on ? "。一个都没勾，" + what + "不会抽" : "") : (on ? "" : "。" + what + "的随机还关着，打开才抽")), pool.length || !on ? "#6ec577" : "#c9a227");
+    });
+    upd();
+    return true;
 }
 
 /* ============================================================
@@ -4718,7 +5260,7 @@ function ipeCardOverviewRefresh() {
         if (s.locked && !s.temp) n++; else todo++;
         var b = row.__ipe.lock;
         try { ipeCardOvFill(kind, row, s.id); } catch(eF) {}
-        put(row.__ipe.tip, s.temp ? "临时换的，这张卡锁的是「" + s.lockedName + "」" : "");
+        put(row.__ipe.tip, s.temp ? "临时换的，这张卡锁的是「" + s.lockedName + "」" : ipeGachaTip(kind));   // 2.50.0 这一行在盲盒里就说一声
         if (b) {
             put(b, s.temp ? "🔒 改锁" : (s.locked ? "🔒 已锁" : "🔓 没锁"));
             b.classList.toggle("ipe-card-locked", s.locked && !s.temp);
@@ -4802,6 +5344,7 @@ function ipeCardOvPick(kind, id) {
         if (s.temp) { tip = "（这张卡锁的是「" + s.lockedName + "」，这是临时换：下次换到这张卡会切回去；想一直用它，点右边的「🔒 改锁」）"; color = "#c9a227"; }
     }
     if (relock) tip = "（锚点锁着时提取一律用锁的那套，所以锁也跟着改成它了）";
+    if (kind === "rule" && ipeGachaFollowed) { tip += "（公共块跟着换成「" + ipeGachaFollowed + "」）"; ipeGachaFollowed = ""; }   // 2.50.0
     var who = ipeAnchorCardKey() ? "「" + (ipeAnchorCardLabel() || "这张卡") + "」的" : "";
     var msg = kind === "note" && !name ? who + "本卡要点：不发了" : who + IPE_CARD_OV_NAMES[kind] + "换成「" + name + "」" + tip;
     (cfg().activeTab === "ledger" ? ipeLedgerStatus : setStatus)(msg, color);
@@ -4823,6 +5366,7 @@ function ipeJumpToEl(el) {
             try { ipeRememberFold(n.id, true); } catch(eF) {}
         }
     }
+    try { ipeGachaCatchUp(); } catch(eGa) {}   // 2.50.0 跳过去把卡打开了（这种打开不发事件）：盲盒没跟上的几格跟上
     try { if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch(eS) {}
     try {
         el.classList.add("ipe-card-flash");
@@ -5130,11 +5674,13 @@ function ipeGetRulePresets() {
     var out = [];
     for (var i = 0; i < list.length; i++) {
         var item = list[i] || {};
-        out.push({
+        var o = {
             id: String(item.id || ("rule_" + (i + 1))),
             name: String(item.name || ("提取规则" + (i + 1))),
             value: String(item.value || "")
-        });
+        };
+        if (item.common) o.common = String(item.common);   // 2.50.0 这条规则推荐的公共块（没推荐就不带这个字段）
+        out.push(o);
     }
     if (out.length === 0) out.push({ id: "rule_1", name: "GPT-image-2", value: "" });
     return out;
@@ -5235,6 +5781,7 @@ function ipeRefreshRuleEditors() {
     ["ipe-extract-rules","iped-extract-rules"].forEach(function(id){
         var el = q("#" + id); if (el && el !== document.activeElement) el.value = item.value || "";
     });
+    try { ipeRefreshRuleCommonSelect(); } catch(eRc) {}   // 2.50.0 这条规则推荐的公共块
     try { ipeCardLockRefreshUI(); } catch(eK) {}
 }
 
@@ -5406,6 +5953,7 @@ function ipeTplSetGroupChoice(v) {
 }
 
 function ipeRefreshTemplateEditors() {
+    ipeGachaStale.tpl = false;   // 2.50.0 整面刷过了：盲盒抽完没跟上的那几格也就跟上了
     var list = ipeGetBaseTemplates();
     var active = ipeGetActiveTemplateId();
     var item = ipeGetActiveTemplateItem();
@@ -7346,6 +7894,7 @@ function ipeDiagReport() {
         if (!phs.length) warn.push("画风模板「" + (it.name || "") + "」里一个占位符都没有（{Description} 之类），描述会直接接在模板后面");
         return "「" + (it.name || "") + "」" + ipeCardLockNote("tpl") + "｜公共块：" + (blk ? "「" + (blk.name || "") + "」" : "不挂") + ipeCardLockNote("common") + "｜占位符：" + (phs.length ? phs.filter(function(x, i){ return phs.indexOf(x) === i; }).join(" ") : "没有");
     });
+    line("盲盒", function(){ return ipeGachaDiag(); });
     line("提取规则 / 系统提示", function(){ return "「" + ((ipeGetActiveRuleItem() || {}).name || "") + "」" + ipeCardLockNote("rule") + " /「" + ((ipeGetActiveSystemPromptItem() || {}).name || "") + "」"; });
     line("正文标签", function(){
         var tags = ipeBodyTagNames(), chat = ctx().chat || [], i = -1;
@@ -8418,6 +8967,7 @@ function createPanel() {
         '<div id="ipe-rule-lock-info" class="ipe-hint"></div>'+
         '<textarea id="ipe-extract-rules" rows="5" placeholder="例：输出英文自然语言描述；不要参数；不要解释；适配当前生图模型..."></textarea>'+
         '<div class="ipe-hint">当前选中的提取规则会随提取请求一起发送</div>'+
+        '<label style="margin-top:8px">这条规则推荐的公共块（🎲 盲盒里公共块选「跟着规则」时用）<select id="ipe-rule-common"></select></label>'+
         '<label style="margin-top:8px">正文标签（主 AI 拿哪个标签包正文）<input type="text" id="ipe-body-tag" placeholder="content"></label>'+
         '<div class="ipe-hint">生图和挂账都只从这个标签里取正文（这楼没有就用整楼）；新楼这个标签开了没收尾 = 正文没写完，自动生图、自动挂账先不跑。默认 content，你的预设用别的就改成别的，不用带尖括号，几个就逗号隔开（content, 正文）。留空 = 不认标签：取正文照老样子认 &lt;content&gt;，不查写没写完，只拦空回。跟挂账页「高级设置」里那格是同一个。</div>');
 
@@ -8701,6 +9251,7 @@ function ipeArrangeUI() {
     });
     ipeArrangeLedgerDesk();
     ipeArrangeImageLayout();   // 2.29.0 生图页也按「多久用一次」归组
+    try { ipeGachaBindFocus(); ipeGachaRefreshUI(); } catch(eGa) {}   // 2.50.0
     var state = ipeFoldStates();
     d.querySelectorAll("#ipe-panel .ipe-section").forEach(function(section){
         if (typeof state[section.id] === "boolean") section.classList.toggle("collapsed", !state[section.id]);
@@ -8827,6 +9378,7 @@ function ipeArrangeImageLayout() {
             item.appendChild(d.createTextNode("自动提取 ")); item.appendChild(tg || en); sw.appendChild(item);
         } else if (en) ipeUiMove(sw, [en]);
         ipeUiMove(sw, [p + "-auto-inject", p + "-auto-greeting", p + "-layered"]);
+        try { work.insertBefore(ipeGachaBuild(d, p, panel), sw.nextSibling); } catch(eGa) {}   // 2.50.0 🎲 盲盒：开关条下面一个折叠
         // 主按钮 2×2：手动提取｜重新生成｜确认注入｜打断
         var ext = q("#" + p + "-btn-extract");
         if (ext) {
@@ -9069,6 +9621,7 @@ function createDrawer() {
     h += '<div style="display:flex;gap:6px;margin-top:6px"><input type="button" id="iped-rule-lock" class="menu_button" value="🔒 锁到这张卡"><input type="button" id="iped-rule-unlock" class="menu_button" value="🔓 解锁" style="display:none"></div>';
     h += '<small id="iped-rule-lock-info" style="color:#888"></small>';
     h += '<textarea id="iped-extract-rules" class="text_pole" rows="4" placeholder="例：输出英文自然语言描述；不要参数；不要解释；适配当前生图模型..."></textarea>';
+    h += '<label>这条规则推荐的公共块（🎲 盲盒里公共块选「跟着规则」时用）</label><select id="iped-rule-common" class="text_pole"></select>';
     h += '<label>正文标签（主 AI 拿哪个标签包正文）</label><input type="text" id="iped-body-tag" class="text_pole" placeholder="content">';
     h += '<small style="color:#888">生图和挂账都只从这个标签里取正文（这楼没有就用整楼）；新楼这个标签没收尾 = 没写完，自动生图、自动挂账先不跑。默认 content，不用带尖括号，几个就逗号隔开。留空 = 不认标签：照老样子认 &lt;content&gt;，只拦空回。跟挂账页「高级设置」里那格是同一个。</small>';
     h += '<hr><small><b>预览</b></small>';
@@ -9325,6 +9878,14 @@ function ipeImgPackBuild(scope) {
         t.group = String((tplSrc[t.id] || {}).group || "");   // 2.28.2 分组跟着走
         if (blk) used[blk.id] = true;
     });
+    /* 2.50.0 规则带上它推荐的公共块（id 给自己换设备用，名字给别人导入时对号）；只导当前这套时，推荐的那份公共块也一起带上 */
+    var rulesOut = pick(ipeGetRulePresets(), ipeGetActiveRuleId()), ruleSrc = {};
+    ipeGetRulePresets().forEach(function(r){ ruleSrc[r.id] = r; });
+    rulesOut.forEach(function(r){
+        var rb = ipeGetCommonBlock((ruleSrc[r.id] || {}).common, blocks);
+        r.common = rb ? rb.id : ""; r.commonName = rb ? rb.name : "";
+        if (rb) used[rb.id] = true;
+    });
     var commonsOut = [];
     blocks.forEach(function(b){ if (!onlyCur || used[b.id]) commonsOut.push({ id: b.id, name: b.name, value: String(b.value || "") }); });
     return {
@@ -9334,7 +9895,7 @@ function ipeImgPackBuild(scope) {
         scope: onlyCur ? "current" : "all",
         templates:     tplOut,
         commons:       commonsOut,
-        rules:         pick(ipeGetRulePresets(),        ipeGetActiveRuleId()),
+        rules:         rulesOut,
         systemPrompts: pick(ipeGetSystemPromptPresets(), ipeGetActiveSystemPromptId()),
         anchors:       [],
         anchorGuide:   guide
@@ -9405,6 +9966,23 @@ function ipeImgPackTplOpts(pack, dry) {
     };
 }
 
+/* 2.50.0 包里规则带着 commonName 就认它推荐的公共块（按名字在本地对号；旧包没有这个字段，不动本地的推荐）。
+   blocks = 公共块已经并进来之后的本地列表；干跑时传 null：本地还没有、但包里带着的那份，算「会不一样」。 */
+function ipeImgPackRuleOpts(pack, blocks) {
+    function has(it) { return it && Object.prototype.hasOwnProperty.call(it, "commonName"); }
+    function want(it) {   // "" = 不推荐；null = 本地对不上号（那份没导进来），不动
+        var nm = String(it.commonName || "").trim(); if (!nm) return "";
+        var list = blocks || ipeGetCommonBlocks();
+        for (var i = 0; i < list.length; i++) if (String(list[i].name || "").trim() === nm) return list[i].id;
+        if (!blocks && (Array.isArray(pack.commons) ? pack.commons : []).some(function(b){ return b && String(b.name || "").trim() === nm; })) return "\u0000new";
+        return null;
+    }
+    return {
+        differs: function(hit, it){ if (!has(it)) return false; var w = want(it); return w !== null && String(hit.common || "") !== w; },
+        apply: function(target, it){ if (!has(it)) return; var w = want(it); if (w === null || w === "\u0000new") return; if (w) target.common = w; else delete target.common; }
+    };
+}
+
 /* 先干跑数一数要覆盖多少，再决定问不问 */
 /* 2.41.0 包里的每一样对着本地分个类：add 新名字 / rep 同名但内容不一样 / same 一模一样 / skip 对不上号进不来（系统提示只有两槽）。
    文件导入数个数、粘贴导入列清单，用的是同一份判断。 */
@@ -9432,7 +10010,7 @@ function ipeImgPackPreview(pack) {
     return {
         templates: count(ipeGetBaseTemplates(), pack.templates, ipeImgPackTplOpts(pack, true)),
         commons: count(ipeGetCommonBlocks(), pack.commons),
-        rules: count(ipeGetRulePresets(), pack.rules),
+        rules: count(ipeGetRulePresets(), pack.rules, ipeImgPackRuleOpts(pack, null)),
         systemPrompts: count(ipeGetSystemPromptPresets(), pack.systemPrompts, { matchIdFirst: true, fixedSlots: true }),
         anchors: count(ipeGetAnchorPresets(), pack.anchors)
     };
@@ -9488,7 +10066,7 @@ function ipeImgPackImportText(txt, opts) {
     var r5 = ipeImgPackMergeList(cmn, pack.commons, "common");
     ipeSaveCommonBlocks(cmn);
     var r1 = ipeImgPackMergeList(tpl, pack.templates, "tpl", ipeImgPackTplOpts(pack, false));
-    var r2 = ipeImgPackMergeList(rul, pack.rules, "rule");
+    var r2 = ipeImgPackMergeList(rul, pack.rules, "rule", ipeImgPackRuleOpts(pack, cmn));
     var r3 = ipeImgPackMergeList(sys, pack.systemPrompts, "sys", { matchIdFirst: true, fixedSlots: true });
     var r4 = wantAnchors ? ipeImgPackMergeList(anc, pack.anchors, "anchor") : { added: 0, replaced: 0, skipped: anchorsN };
     ipeSaveBaseTemplates(tpl); ipeSaveRulePresets(rul); ipeSaveSystemPromptPresets(sys); ipeSaveAnchorPresets(anc);
@@ -9690,7 +10268,7 @@ function ipePackGroups(kind, pack) {
     return [
         ["commons", "公共块", ipeGetCommonBlocks(), null],
         ["templates", "模板", ipeGetBaseTemplates(), ipeImgPackTplOpts(pack, true)],
-        ["rules", "提取规则", ipeGetRulePresets(), null],
+        ["rules", "提取规则", ipeGetRulePresets(), ipeImgPackRuleOpts(pack, null)],
         ["systemPrompts", "系统提示", ipeGetSystemPromptPresets(), { matchIdFirst: true, fixedSlots: true }],
         ["anchors", "角色锚点", ipeGetAnchorPresets(), null]
     ];
@@ -9929,6 +10507,7 @@ function ipeZoomCopy(big, btn) {
 }
 function ipeZoomOpen(ta) {
     if (!ta) return;
+    try { if (ipeGachaUiPending || ipeGachaStale.tpl) ipeGachaFlushUI(true); } catch(eGa) {}   // 2.50.0 盲盒刚抽完界面还没跟上：先跟上，再把框里的字抄进弹层
     var d = ipeRootDocument();
     ipeZoomClose();
     var mist = cfg().mistTheme === true;
@@ -9976,6 +10555,7 @@ function ipeZoomOpen(ta) {
     upd();
     var copyBtn = ov.querySelector(".ipe-zoom-copy"), clearBtn = ov.querySelector(".ipe-zoom-clear");
     var zid = String(ta.id || "").replace(/^iped-/, "ipe-"), undoText = null;
+    ov.__ipeZid = zid;   // 2.50.0 弹层开着的是哪一格（盲盒：正在改的那一样不抽）
     function setAll(v) {   // 跟打字一样：外面那格同步、照常触发它自己的保存
         big.value = v; ta.value = v; upd();
         try { ta.dispatchEvent(new Event("input", { bubbles: true })); } catch(e) {}
@@ -10389,6 +10969,23 @@ function bindAll() {
             try { ipeCardLockSync(); } catch(eK) {}   // 2.33.0 先核卡，再记你选的
             saveCritical("activeRulePreset", picked);
             ipeRefreshRuleEditors();
+            /* 2.50.0 盲盒里公共块「跟着规则」：手动换规则也当场跟一次 */
+            var fb = null; try { fb = ipeGachaFollowRule(); } catch(eGf) {}
+            if (fb) { try { ipeCardLockRefreshUI(); } catch(eGr) {} setStatus("提取规则换成「" + (ipeGetActiveRuleItem().name || "") + "」，公共块跟着换成「" + fb.name + "」", "#6ec577"); }
+        });
+    });
+
+    ["ipe-rule-common","iped-rule-common"].forEach(function(id){
+        var el=q("#"+id); if(!el) return;
+        el.addEventListener("change", function(){
+            ipeSetRuleCommon(el.value);
+            ipeSaveNow();
+            var it = ipeGetActiveRuleItem() || {}, blk = ipeGetCommonBlock(it.common), fb = null;
+            try { fb = ipeGachaFollowRule(); } catch(eGf) {}
+            ipeRefreshRuleCommonSelect();
+            try { ipeCardLockRefreshUI(); } catch(eGr) {}
+            setStatus(blk ? "提取规则「" + (it.name || "") + "」推荐公共块「" + blk.name + "」：盲盒里公共块选「跟着规则」时，用到这条规则就挂它" + (fb ? "（现在就是这条，已经换过去了）" : "")
+                          : "提取规则「" + (it.name || "") + "」不推荐公共块了：用到它时公共块不动", "#6ec577");
         });
     });
 
@@ -12099,7 +12696,7 @@ function ipeImgUndoList(idx) {
         return f.items;
     } catch(e) { return []; }
 }
-function ipeImgUndoPush(idx, desc, layers) {
+function ipeImgUndoPush(idx, desc, layers, stamp) {
     try {
         idx = Number(idx); desc = String(desc || "").trim();
         var root = ipeMetaRoot(), msg = (ctx().chat || [])[idx];
@@ -12116,6 +12713,7 @@ function ipeImgUndoPush(idx, desc, layers) {
         var hit = -1;
         f.items.forEach(function(it, i){ if (ipeImgUndoDesc(it) === desc) hit = i; });
         var item = hit >= 0 ? f.items.splice(hit, 1)[0] : ipeImgUndoItem(desc, layers, Date.now());   // 一字不差的不重复存，提到最前
+        if (stamp) { item.t = stamp.t; item.c = stamp.c; }   // 2.50.0 盲盒开着：记下这次用的画风、公共块，换回来时一起换
         f.items.unshift(item);
         if (f.items.length > IPE_IMG_UNDO_KEEP) f.items.length = IPE_IMG_UNDO_KEEP;
         v.seq = (Number(v.seq) || 0) + 1; f.seq = v.seq;   // 哪楼最近动过：按先后编号，不按钟点（同一毫秒里连记几楼也分得清）
@@ -12158,6 +12756,7 @@ function ipeImgUndoUse(n, idx) {
     if (!it || !Number(n)) { setStatus("这楼没有留着更早的提取结果", "#c9a227"); try { ipeImgUndoRefreshUI(); } catch(e0) {} return false; }
     var layers = (it.l && ipeImgLayeredOn()) ? Object.assign({ envFloor: it.ef || idx + 1, moodFloor: it.mf || idx + 1 }, it.l) : null;
     var desc = ipeImgUndoDesc(it), when = ipeImgUndoTime(it);
+    var gback = ""; try { gback = ipeGachaRestore(it); } catch(eGa) {}   // 2.50.0 那次是盲盒抽的：画风、公共块先换回当时的，再去换楼里那段
     currentIdx = idx; currentDesc = desc; setPreview(desc);
     if (layers) { ipeImgSetLayerBoxes(layers); ipeImgLayersSave(layers, idx + 1); ipeImgLayersFresh = true; }
     else ipeImgLayersFresh = false;
@@ -12170,11 +12769,11 @@ function ipeImgUndoUse(n, idx) {
     if (had) {
         try {
             var r = reinjectDescToMessage(idx, { payload: { desc: desc, layers: layers } });
-            setStatus("已换回" + (it.at ? " " + when + " 那次" : "之前贴在楼里的那段") + (r && r.injected ? "，第 " + (idx + 1) + " 楼里那段也换回去了 ✓" : "（楼里那段本来就是它）"), "#6ec577");
+            setStatus("已换回" + (it.at ? " " + when + " 那次" : "之前贴在楼里的那段") + (r && r.injected ? "，第 " + (idx + 1) + " 楼里那段也换回去了 ✓" : "（楼里那段本来就是它）") + gback, "#6ec577");
             setBtns(true, false); if (ball) ball.classList.remove("has-result");
         } catch(e) { setStatus("换回到预览框了，但没能换掉楼里那段：" + ((e && e.message) || e), "#d4726a"); setBtns(true, true); }
     } else {
-        setStatus("已换回" + (it.at ? " " + when + " 那次" : "之前那段") + "，放进预览框了；要贴进楼里点「确认注入」", "#6ec577");
+        setStatus("已换回" + (it.at ? " " + when + " 那次" : "之前那段") + "，放进预览框了；要贴进楼里点「确认注入」" + gback, "#6ec577");
         setBtns(true, true); if (ball) ball.classList.add("has-result");
     }
     try { ipeImgUndoRefreshUI(); } catch(e1) {}
@@ -12225,6 +12824,9 @@ async function runExtract(text, supplement, autoInjectNow, targetIdx, retryAttem
     setStatus(startText,"#6ec577"); setBtns(false,false);
     var layerNote = "";
     var chatAtStart = ipeChatKey(), floorAtStart = (typeof targetIdx === "number" ? targetIdx : currentIdx) + 1;   // 2.29.10 回来时聊天换了就作废
+    /* 2.50.0 🎲 盲盒：头一回进来抽一次（三样都关着时这里一步都不多走）；接口报错自动重试、只重提某一层，不重抽 */
+    var gachaNote = "";
+    try { gachaNote = lockOverride ? "" : (retryAttempt === 0 ? ipeGachaBeforeExtract(floorAtStart) : ipeGachaRetryNote(floorAtStart)); } catch(eGa) {}
     try {
         var desc = await callAPI(text, supplement||"", lockOverride, startText);   // 2.26.0 状态行接着这句往后报进度
         if (ipeChatKey() !== chatAtStart) throw new Error("chat switched");
@@ -12257,8 +12859,9 @@ async function runExtract(text, supplement, autoInjectNow, targetIdx, retryAttem
         }
         if (castPending) desc = cast.block + " " + desc;
         if (cast) { layerNote += "（" + cast.note + "）"; try { ipeCastRefreshUI(); } catch(eC) {} }
+        layerNote += gachaNote;
         currentDesc = desc; setPreview(desc);
-        try { ipeImgUndoPush(typeof targetIdx === "number" ? targetIdx : currentIdx, desc, undoLayers); } catch(eU) {}   // 2.42.0 后悔药：先记一笔，再去换楼里那段
+        try { ipeImgUndoPush(typeof targetIdx === "number" ? targetIdx : currentIdx, desc, undoLayers, ipeGachaStamp()); } catch(eU) {}   // 2.42.0 后悔药：先记一笔，再去换楼里那段
         try { if (cfg().guideState === "show" && cfg().guideTested !== true) save("guideTested", true); } catch(eG) {}   // 2.44.0 真提取成功了，接口当然是通的
 
         if (autoInjectNow) {

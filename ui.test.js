@@ -562,6 +562,25 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
         check(/html #ipe-panel#ipe-panel \.ipe-section-body select:not\(\[multiple\]\):not\(\[size\]\) \{[^}]*linear-gradient\(45deg, transparent 50%, var\(--dg-a\) 50%\)[^}]*var\(--dg-field\) !important;/.test(css), '面板里所有下拉右边都有小箭头，用各皮肤的主色');
         const selIds = [...d.querySelectorAll('#ipe-panel select')].map(x => x.id);
         check(selIds.length >= 25 && [...d.querySelectorAll('#ipe-panel select')].every(x => !!x.closest('.ipe-section-body') && !x.multiple && !x.hasAttribute('size')), '面板里的 ' + selIds.length + ' 个下拉都在卡片里、都是单选的，那条规则一个不落都管得到');
+        // 2.50.0 🎲 盲盒：小面板、抽屉各一份，都在工作台开关条下面；一边改另一边跟；提取规则多一格「推荐公共块」
+        for (const prefix of ['ipe', 'iped']) {
+            const g = id => d.querySelector('#' + prefix + '-' + id);
+            check(!!g('gacha') && g('gacha').tagName === 'DETAILS' && ['gacha-rule', 'gacha-common', 'gacha-tpl', 'gacha-own', 'gacha-now', 'gacha-info', 'gacha-pick-rule', 'gacha-pick-common', 'gacha-pick-tpl'].every(x => !!g(x) && g('gacha').contains(g(x))) && g('gacha').previousElementSibling.classList.contains('ipe-switch-row') && g('gacha-common').options.length === 3 && !g('gacha').open, prefix + ' 工作台开关条下面有「🎲 盲盒」折叠（默认收着），三样的开关、挑选按钮、「现在抽一次」都在里面');
+            check(!!g('rule-common') && g('rule-common').tagName === 'SELECT' && g('rule-common').options[0].textContent === '（不推荐）' && !!(g('extract-rules').compareDocumentPosition(g('rule-common')) & w.Node.DOCUMENT_POSITION_FOLLOWING), prefix + ' 提取规则正文下面有「这条规则推荐的公共块」');
+        }
+        check(d.querySelector('#ipe-gacha > summary').textContent.indexOf('关着') >= 0 && d.querySelector('#iped-gacha > summary').textContent === d.querySelector('#ipe-gacha > summary').textContent && !w.eval('cfg().gachaJson'), '默认三样都关着，两边标题一样');
+        const gt50 = d.querySelector('#iped-gacha-tpl'); gt50.checked = true; gt50.dispatchEvent(new w.Event('change', { bubbles: true }));
+        const ov50 = d.getElementById('ipe-zoom-overlay');
+        check(!!ov50 && ov50.classList.contains('ipe-zoom-overlay') && /ipe-skin-\w+/.test(ov50.className) && ov50.querySelectorAll('.ipe-gacha-item input').length === w.eval('ipeGetBaseTemplates().length') && ov50.querySelector('.ipe-zoom-ta').style.display === 'none' && ov50.querySelector('.ipe-gacha-find').style.fontSize === '16px', '在抽屉里打开画风随机：勾选弹层弹出来（借放大编辑的壳，带当前皮肤），每个画风一行；搜索框 16px（iPhone 点进去不放大页面）');
+        const first50 = ov50.querySelector('.ipe-gacha-item input'); first50.checked = true; first50.dispatchEvent(new w.Event('change', { bubbles: true }));
+        ov50.querySelector('.ipe-zoom-close').click();
+        const lab50 = '挑画风（勾了 1 / 共 ' + w.eval('ipeGetBaseTemplates().length') + '）';
+        check(!d.getElementById('ipe-zoom-overlay') && d.querySelector('#ipe-gacha-tpl').checked && d.querySelector('#ipe-gacha-pick-tpl').textContent === lab50 && d.querySelector('#iped-gacha-pick-tpl').value === lab50 && d.querySelector('#ipe-gacha > summary').textContent === '🎲 盲盒 · 画风随机' && d.querySelector('#iped-gacha > summary').textContent === '🎲 盲盒 · 画风随机', '勾一个点完成：小面板那边的开关、按钮上的数、折叠标题一起跟上', d.querySelector('#ipe-gacha-pick-tpl').textContent + ' / ' + d.querySelector('#iped-gacha-pick-tpl').value);
+        const gc50 = d.querySelector('#ipe-gacha-common'); gc50.value = 'follow'; gc50.dispatchEvent(new w.Event('change', { bubbles: true }));
+        check(d.querySelector('#iped-gacha-common').value === 'follow' && d.querySelector('#iped-gacha-info').textContent.indexOf('公共块跟着规则') >= 0 && d.querySelector('#iped-gacha-pick-common').style.display === 'none', '在小面板把公共块改成「跟着规则」：抽屉那边一起变，说明里讲清楚怎么跟');
+        gc50.value = 'fixed'; gc50.dispatchEvent(new w.Event('change', { bubbles: true }));
+        gt50.checked = false; gt50.dispatchEvent(new w.Event('change', { bubbles: true }));
+        check(!d.querySelector('#ipe-gacha-tpl').checked && d.querySelector('#ipe-gacha > summary').textContent.indexOf('关着') >= 0 && w.eval('ipeGachaDraw()') === null, '都关回去：两边都是关着，提取时不抽');
         console.log('通过 ' + count + ' 项');
     } finally { w.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

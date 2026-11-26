@@ -2788,6 +2788,12 @@ html #ipe-panel#ipe-panel.ipe-oreo .ipe-anchor-guide { border: 1.5px dashed #111
 }
 .ipe-zoom-overlay[class*="ipe-skin-"] .ipe-zoom-head .ipe-zoom-close { border-color: var(--o-p-edge) !important; background: var(--o-p) !important; color: var(--o-p-ink) !important; box-shadow: 0 2.5px 0 var(--o-p-thick) !important; }
 .ipe-zoom-overlay[class*="ipe-skin-"] .ipe-zoom-ta { border: 2px solid var(--o-soft) !important; border-radius: 18px !important; background: var(--o-field) !important; color: var(--o-ink) !important; }
+/* 2.50.0 🎲 盲盒的勾选弹层：搜索框、全选 / 全不选、分隔线、勾选框跟着皮肤走 */
+.ipe-zoom-overlay[class*="ipe-skin-"] .ipe-gacha-bar button { border: 2px solid var(--o-line) !important; border-radius: 999px !important; background: var(--o-bg) !important; color: var(--o-ink) !important; font-weight: 700 !important; box-shadow: 0 2.5px 0 var(--o-line) !important; }
+.ipe-zoom-overlay[class*="ipe-skin-"] .ipe-gacha-find { border: 2px solid var(--o-soft) !important; border-radius: 999px !important; background: var(--o-field) !important; color: var(--o-ink) !important; }
+.ipe-zoom-overlay[class*="ipe-skin-"] .ipe-gacha-list input[type="checkbox"] { accent-color: var(--o-p-thick, var(--o-line)); }
+.ipe-zoom-overlay[class*="ipe-skin-"] .ipe-gacha-group { border-bottom-color: var(--o-line) !important; }
+.ipe-zoom-overlay[class*="ipe-skin-"] .ipe-gacha-item { border-bottom-color: var(--o-soft) !important; }
 /* 通知卡：出错用偏红的边，成功 / 提示用副色的边；左边那条色杠不要了 */
 .ipe-notice[class*="ipe-skin-"] {
     padding: 9px 12px 8px !important;
