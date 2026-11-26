@@ -4350,6 +4350,47 @@ await (async () => {
     ok(!!blk("QQ人") && !!blk("写实"), "包里的公共块照常导进来");
 })();
 
+console.log("\n【89】 提取规则里的 {{roll:XdY}}（2.50.1）：小海螺的提取请求是自己直接发给副 AI 的，不经过酒馆的宏替换，写在规则里的 {{roll:1d12}} 原样发了出去。现在每次发请求前把规则里每一处 {{roll:XdY}} 换成掷出来的数：每一处单独掷，每次请求重新掷；别的 {{ }} 一个不动，存着的规则原文不动");
+await (async () => {
+    const { w, tavern, F } = boot(10);
+    const cap = {}; const st = imgApi(w, tavern, F, "a girl.", cap);
+    st.guideState = "done";
+    const RULE = "镜头从下表里按编号选：{{roll:1d12}}\n光线按编号选：{{roll:1d18}}\n主角叫 {{user}}，对面是 {{char}}；{{random:a,b}} 和 {{roll:abc}} 不归我管。";
+    st.rulePresetsJson = JSON.stringify([{ id: "r1", name: "带骰子", value: RULE }]); st.activeRulePreset = "r1";
+    let subs = 0; tavern.substituteParams = x => { subs++; return String(x).replace(/\{\{roll:[^}]*\}\}/g, "ST"); };
+    const sent = () => { const u = cap.body.messages[cap.body.messages.length - 1].content; return typeof u === "string" ? u : JSON.stringify(u); };
+    const rules = () => { const m = sent().match(/【提取规则】\n([\s\S]*?)\n\n【正文内容】/); return m ? m[1] : ""; };
+    const nums = () => { const m = rules().match(/编号选：(\S+)\n光线按编号选：(\S+)\n/); return m ? [m[1], m[2]] : []; };
+    // 真随机连发三次：都换成了数、都在范围里
+    const seen = [];
+    for (let i = 0; i < 3; i++) { await F("runExtract")(tavern.chat[9].mes, "", false, 9); seen.push(nums()); }
+    ok(seen.every(p => p.length === 2 && /^\d+$/.test(p[0]) && /^\d+$/.test(p[1])), "连发三次提取请求：规则里的 {{roll:1d12}}、{{roll:1d18}} 发出去时都是数字，不是原样的花括号", JSON.stringify(seen));
+    ok(seen.every(p => +p[0] >= 1 && +p[0] <= 12 && +p[1] >= 1 && +p[1] <= 18), "1d12 落在 1–12，1d18 落在 1–18", JSON.stringify(seen));
+    ok(rules().indexOf("{{roll:1d") < 0 && rules().indexOf("主角叫 {{user}}，对面是 {{char}}；{{random:a,b}} 和 {{roll:abc}} 不归我管。") >= 0, "别的 {{ }} 一个字不动（{{user}}、{{char}}、{{random}}，还有不是 XdY 写法的 roll）", rules());
+    ok(subs === 0, "没有把规则交给酒馆的宏替换（那会连别的 {{ }} 一起换）", String(subs));
+    eq(F("ipeGetRulePresets")()[0].value, RULE, "存着的规则原文没被改：花括号还在，下次照样重新掷");
+    w.eval("ipeRefreshRuleEditors")();
+    eq(w.document.querySelector("#ipe-extract-rules").value, RULE, "编辑框里看到的也还是花括号");
+    ok(w.eval("ipeLogAll")().some(x => x[1] === "生图" && /🎲 提取规则里的骰子：1d12 → \d+，1d18 → \d+/.test(x[2])), "掷到什么记进体检流水（手机上看不到控制台，在体检里能核对）", JSON.stringify(w.eval("ipeLogAll")().slice(-2)));
+    // 掷法：每一处单独掷、每次请求重新掷；X 个骰子相加
+    const seq = [0, 0.999, 0.5, 0.25, 0.75, 0.1]; let k = 0, calls = 0; const real = w.Math.random;
+    w.Math.random = () => { calls++; return seq[k++ % seq.length]; };
+    await F("runExtract")(tavern.chat[9].mes, "", false, 9);
+    eq(nums().join(), "1,18", "第一处掷到最小 1，第二处掷到最大 18：两处各掷各的，不共用一个数");
+    await F("runExtract")(tavern.chat[9].mes, "", false, 9);
+    eq(nums().join(), "7,5", "下一次请求重新掷（7 和 5），不是上一次的数");
+    eq(calls, 4, "两次请求、每次两处，一共掷了四下");
+    st.rulePresetsJson = JSON.stringify([{ id: "r1", name: "带骰子", value: "A={{roll:3d6}} B={{ROLL: 1D4 }} C={{roll:0d6}} D={{roll:1d0}}" }]);
+    k = 0; calls = 0; seq.splice(0, seq.length, 0, 0.5, 0.999, 0.999);
+    await F("runExtract")(tavern.chat[9].mes, "", false, 9);
+    ok(rules() === "A=11 B=4 C={{roll:0d6}} D={{roll:1d0}}", "3d6 是三个骰子相加（1 + 4 + 6）；大小写、里面带空格也认；0 个骰子、0 面这种掷不了的原样留着", rules());
+    k = 2; eq(w.eval("ipeRollMacros")("{{roll:d20}}"), "20", "X 不写当 1 个（{{roll:d20}}）");
+    st.rulePresetsJson = JSON.stringify([{ id: "r1", name: "不带骰子", value: "普通规则，没有骰子。" }]);
+    calls = 0; await F("runExtract")(tavern.chat[9].mes, "", false, 9);
+    ok(calls === 0 && rules() === "普通规则，没有骰子。", "规则里没写骰子：一下都不掷，原样发");
+    w.Math.random = real;
+})();
+
 console.log("\n" + "\u2500".repeat(46));
 console.log(fail === 0 ? `\u5168\u90E8\u901A\u8FC7 \u2705  ${pass} \u9879` : `${pass} \u901A\u8FC7 / ${fail} \u5931\u8D25 \u274C`);
 process.exit(fail === 0 ? 0 : 1);

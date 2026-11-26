@@ -4,7 +4,7 @@
  */
 
 const EXT_NAME = "image-prompt-extractor";
-var IPE_VERSION = "2.50.0";
+var IPE_VERSION = "2.50.1";
 /* 内置生图包裹（2.14.0）：默认模板、新建模板的初值、挂账剥标签的兜底，都认这一个。
    之前是 image###…###；老聊天里已经注入过的 image### 楼仍按 IPE_LEGACY_IMAGE_TEMPLATE 剥，不留脏正文。 */
 var IPE_DEFAULT_IMAGE_TEMPLATE = "<draw>{Description}</draw>";
@@ -7509,6 +7509,27 @@ function ipeCastBindUI() {
     });
 }
 
+/* 2.50.1 提取规则里的骰子：{{roll:XdY}} = X 个 1 到 Y 的骰子相加（{{roll:1d12}} 就是 1–12 里掷一个数；X 不写当 1）。
+   提取请求是小海螺自己直接发给副 AI 的，不经过酒馆的宏替换，以前这一格原样发了出去。
+   只认这一种写法，别的 {{ }}（{{user}}、{{random}}……）一个字不动，也不把整段交给酒馆去换。
+   每一处单独掷，每次拼请求重新掷；换的只是这次发出去的那份，存着的规则原文不动。掷到什么记进体检流水。 */
+var IPE_ROLL_RE = /\{\{\s*roll\s*:\s*(\d{0,3})\s*d\s*(\d{1,6})\s*\}\}/gi;
+function ipeRollMacros(text, what) {
+    var s = String(text == null ? "" : text);
+    if (s.indexOf("{{") < 0) return s;
+    var said = [];
+    var out = s.replace(IPE_ROLL_RE, function(all, x, y){
+        var n = x === "" ? 1 : Number(x), sides = Number(y);
+        if (!(n >= 1 && n <= 100) || !(sides >= 1)) return all;   // 0 个骰子、0 面：掷不了，原样留着
+        var sum = 0;
+        for (var i = 0; i < n; i++) sum += Math.floor(Math.random() * sides) + 1;
+        said.push(n + "d" + sides + " → " + sum);
+        return String(sum);
+    });
+    if (said.length) { try { ipeLog("生图", "🎲 " + (what || "") + "里的骰子：" + said.join("，")); } catch(e) {} }
+    return out;
+}
+
 function buildVisionUserPrompt(text, supplement, lockOverride) {
     try { ipeCardLockSync(); } catch(eK) {}   // 2.33.0 换聊天事件漏了也按这张卡锁的提取规则来
     var c = cfg();
@@ -7522,7 +7543,7 @@ function buildVisionUserPrompt(text, supplement, lockOverride) {
         user += "【角色锚点使用规则】\n" + ipeGetAnchorUsageGuide() + "\n\n";
         if (anchorsForAI) user += "【角色外貌锚点】\n" + anchorsForAI + "\n\n";
     }
-    var activeRules = ipeGetRuleValue();
+    var activeRules = ipeRollMacros(ipeGetRuleValue(), "提取规则");   // 2.50.1 规则里的 {{roll:XdY}} 每次发请求前现掷
     if (activeRules) user += "【提取规则】\n" + activeRules + "\n\n";
 
     ipeImgLastStableLen = user.length;   // 2.32.0 到这儿为止几乎不变（原生接口在这儿打缓存点）
