@@ -4391,6 +4391,145 @@ await (async () => {
     w.Math.random = real;
 })();
 
+console.log("\n【90】 👥 NPC 通用库（2.51.0）：原来每张卡只认自己那一套锚点，同一个 NPC 要在十张卡里出现就得贴十遍。现在多一层库：库里的人写一次，哪张卡都认；可以建好几套、各自勾不勾；重名默认用库里的；人物锁开着只贴入镜的；一套都没勾时跟以前一模一样");
+await (async () => {
+    const { w, tavern, F } = boot(10); const d = w.document;
+    const E = n => w.eval(n);
+    const cap = {}; let reply = "a girl.";
+    const st = imgApi(w, tavern, F, () => reply, cap);
+    st.guideState = "done"; w.confirm = () => true;
+    const CARD = "【苑无忧】\n外貌: adult woman, tall, long black hair\n性格：嘴硬\n\n【老王】\n外貌: OLD-CARD-WANG stocky man";
+    st.anchorPresetsJson = JSON.stringify([{ id: "a1", name: "苑无忧卡", value: CARD }, { id: "a2", name: "顾寒卡", value: "【顾寒】\n外貌: GU-LOOK pale man" }]);
+    st.activeAnchorPreset = "a1"; F("ipeRefreshAnchorEditors")();
+    const $ = id => d.querySelector("#ipe-npc-" + id);
+    const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
+    const type = (el, v) => { el.value = v; fire(el, "input"); fire(el, "change"); };
+    const tick = (el, on) => { el.checked = on; fire(el, "change"); };
+    const sent = () => { const u = cap.body.messages[cap.body.messages.length - 1].content; return typeof u === "string" ? u : JSON.stringify(u); };
+    const run = async () => { await F("runExtract")(tavern.chat[9].mes, "", false, 9); return box(w, "ipe-preview-text"); };
+    const prompt0 = E("buildVisionUserPrompt")("正文", "");
+
+    // 界面在、没建库时什么都不变
+    ok($("slot") && $("text") && $("add") && d.querySelector("#ipe-npc").closest("#ipe-section-char-anchors"), "「这张卡 · 角色锚点」里多了「👥 NPC 通用库」一栏");
+    ok($("text").disabled && $("delete").disabled && /还没有库/.test($("info").textContent), "还没建库：编辑框是灰的，说明里叫你先新增一套");
+    ok(/NPC库：还没建库/.test(E("ipeDiagReport")()), "体检里有「NPC库」一行");
+
+    // 建第一套
+    $("add").click();
+    let libs = E("ipeNpcLibs")();
+    ok(libs.length === 1 && E("ipeNpcConf")().use.indexOf(libs[0].id) >= 0 && $("use").checked, "新增一套库：默认就勾着在用", JSON.stringify(st.npcLibUseJson));
+    eq(E("buildVisionUserPrompt")("正文", ""), prompt0, "库是空的：发出去的请求跟没建库时一字不差");
+    type($("name"), "现代都市");
+    const LIB = "这套是常驻配角。\n\n【老王】\n外貌: LIB-WANG grey-haired man, round glasses\n别名: Lao Wang\n\n【小李】\n外貌: LIB-LI young woman, short bob\n备注：左撇子\n\n【阿福】\n外貌: LIB-FU chubby boy, red hair";
+    type($("text"), LIB);
+    libs = E("ipeNpcLibs")();
+    ok(libs[0].name === "现代都市" && libs[0].value === LIB, "库的名字、正文存下来了");
+    ok(/✓ 现代都市 · 3 人/.test($("slot").options[0].textContent) && /在用 1 套 3 人/.test(d.querySelector("#ipe-npc > summary").textContent), "下拉和折叠标题写着在用、几个人", $("slot").options[0].textContent);
+    ok(/重名 1 个（老王）：用库里的/.test($("info").textContent), "卡里和库里都有老王：说明里说重名、用谁的", $("info").textContent);
+    ok(/已锁定 4 个人物：苑无忧、NPC 库 3 人/.test(d.querySelector("#ipe-cast-status").textContent), "人物锁那行：卡里的人报名字，库里的报个数", d.querySelector("#ipe-cast-status").textContent);
+
+    // 提取：库里的人认得出，长相原样贴；重名用库里的
+    reply = "老王 pours tea while 小李 watches.\n<cast>老王, 小李</cast>";
+    let pv = await run(), u = sent();
+    ok(pv.indexOf("老王: LIB-WANG grey-haired man, round glasses. 小李: LIB-LI young woman, short bob. 老王 pours tea") === 0, "库里的人入镜：长相一字不差贴在最前（没有库的旧代码这里一个都贴不上）", pv);
+    ok(pv.indexOf("OLD-CARD-WANG") < 0 && pv.indexOf("LIB-FU") < 0, "重名的老王用库里的写法；没入镜的阿福不贴");
+    ok(u.indexOf("苑无忧、老王（又名 Lao Wang）、小李、阿福") >= 0, "人物锁名单：卡里的在前，库里的接在后面", u.slice(u.indexOf("【人物锁】"), u.indexOf("【人物锁】") + 260));
+    ok(u.indexOf("LIB-WANG") < 0 && u.indexOf("LIB-LI") < 0 && u.indexOf("OLD-CARD-WANG") < 0, "外貌行不发给副 AI（库里的、被顶掉的卡里那份都不发）");
+    ok(u.indexOf("【苑无忧】") >= 0 && u.indexOf("性格：嘴硬") >= 0 && u.indexOf("这套是常驻配角。") >= 0 && u.indexOf("【小李】\n备注：左撇子") >= 0, "卡里的备注、库里的段外文字和备注照发");
+    ok(u.indexOf("【阿福】") < 0 && u.indexOf("【老王】") < 0 && u.indexOf("别名: Lao Wang") < 0, "库里只剩名字、别名的空段不发（名单里已经有了）", u.slice(u.indexOf("【角色外貌锚点】"), u.indexOf("【提取规则】")));
+    ok(imgStatus(w).indexOf("人物锁：老王（库）、小李（库）") >= 0, "状态行标出哪几个是库里来的", imgStatus(w));
+    reply = "Lao Wang's hands shake.\n<cast>NONE</cast>";
+    pv = await run();
+    ok(pv.indexOf("老王: LIB-WANG") === 0, "库里写的别名也认");
+
+    // 重名改成用这张卡的
+    tick($("card"), true);
+    reply = "老王 pours tea.\n<cast>老王</cast>";
+    pv = await run();
+    ok(pv.indexOf("老王: OLD-CARD-WANG stocky man. 老王 pours tea") === 0 && pv.indexOf("LIB-WANG") < 0, "勾「重名时用这张卡锚点里的」：老王换回卡里那份", pv);
+    ok(/用这张卡锚点里的/.test($("info").textContent) && imgStatus(w).indexOf("人物锁：老王") >= 0 && imgStatus(w).indexOf("老王（库）") < 0, "说明和状态行跟着变");
+    tick($("card"), false);
+
+    // 换一张卡：照样认
+    tavern.characterId = 1; tavern.name2 = "顾寒"; st.activeAnchorPreset = "a2"; F("ipeRefreshAnchorEditors")();
+    reply = "顾寒 and 小李 share an umbrella.\n<cast>顾寒, 小李</cast>";
+    pv = await run();
+    ok(pv.indexOf("顾寒: GU-LOOK pale man. 小李: LIB-LI young woman, short bob.") === 0, "换到另一张卡：库里的小李照样认，这就是「写一次，所有卡通用」", pv);
+
+    // 这张卡单独一份
+    tick($("own"), true);
+    ok(E("ipeNpcOwn")() && $("use").checked && /「顾寒」自己这份/.test($("info").textContent), "「这张卡单独一份」：先照通用那份抄一份", $("info").textContent);
+    tick($("use"), false);
+    reply = "顾寒 and 小李 share an umbrella.\n<cast>顾寒, 小李</cast>";
+    pv = await run();
+    ok(pv.indexOf("顾寒: GU-LOOK pale man. 顾寒 and 小李") === 0 && pv.indexOf("LIB-LI") < 0 && sent().indexOf("小李、") < 0 && sent().indexOf("这套是常驻配角") < 0, "在这张卡上把库取消：这张卡不带库了", pv);
+    ok(/一套都没用/.test($("info").textContent) && /　 现代都市/.test($("slot").options[0].textContent), "说明、下拉跟着变");
+    tavern.characterId = 0; tavern.name2 = "苑无忧"; st.activeAnchorPreset = "a1"; F("ipeRefreshAnchorEditors")();
+    ok($("use").checked && !$("own").checked && E("ipeCastCards")().length === 4, "回到原来那张卡：还是通用那份，库照用", String(E("ipeCastCards")().length));
+
+    // 第二套库；新库通用那份和单独那份都勾上；删库把各张卡的勾一起摘掉
+    $("add").click();
+    type($("name"), "古风"); type($("text"), "【李掌柜】\n外貌: ANCIENT-LI old shopkeeper\n别名: Li");
+    const id2 = E("ipeNpcActiveItem")().id, id1 = E("ipeNpcLibs")()[0].id;
+    let map = JSON.parse(st.npcLibUseJson);
+    ok(map["*"].use.join() === id1 + "," + id2 && map["char:gu.png"].use.join() === "", "再建一套：通用那份勾上；现在这张卡没单独设，别的卡单独那份不替它勾", st.npcLibUseJson);
+    eq(E("ipeCastCards")().map(c => c.name + ":" + c.from).join(), "苑无忧:,老王:现代都市,小李:现代都市,阿福:现代都市,李掌柜:古风", "两套一起用：名单按 卡 → 库的顺序");
+    ok(E("ipeCastResolve")(E("ipeCastCards")(), "NONE", "soft light falls on the alive street").length === 0, "英文别名要整词才算入镜：别名 Li 不被 light、alive 带出来（旧代码这里会把李掌柜贴上去）");
+    ok(E("ipeCastResolve")(E("ipeCastCards")(), "NONE", "Li's shop, and Li.").map(c => c.name).join() === "李掌柜", "整词点到（带 's、标点）照认");
+    ok(/NPC库：共 2 套｜按通用那份｜在用：「现代都市」3 人、「古风」1 人｜重名用库里的｜重名 1 个：老王/.test(E("ipeDiagReport")()), "体检里写清：几套、在用哪几套、重名几个", (E("ipeDiagReport")().match(/NPC库.*/) || [""])[0]);
+    $("delete").click();
+    map = JSON.parse(st.npcLibUseJson);
+    ok(E("ipeNpcLibs")().length === 1 && map["*"].use.join() === id1 && map["char:gu.png"].use.length === 0 && $("name").value === "现代都市", "删掉一套库：库没了，各张卡勾过它的也一起摘掉，下拉回到剩下那套", st.npcLibUseJson);
+
+    // 人物锁关着：整套库发给副 AI
+    st.imgCastLock = false;
+    u = E("buildVisionUserPrompt")("正文", "");
+    ok(u.indexOf("LIB-WANG grey-haired man") >= 0 && u.indexOf("LIB-FU") >= 0 && u.indexOf("OLD-CARD-WANG") < 0 && u.indexOf("【人物锁】") < 0, "人物锁关着：在用的库整套交给副 AI（重名的还是只留一边）");
+    E("ipeNpcRefreshUI")();
+    ok(/人物锁关着：在用的库每楼整套发给副 AI/.test($("info").textContent), "说明里提醒这样费字");
+    st.imgCastLock = true;
+
+    // 提取时不多存
+    const n = { set: 0, now: 0, chat: 0, meta: 0 };
+    tavern.saveSettingsDebounced = () => { n.set++; }; tavern.saveSettings = () => { n.now++; };
+    tavern.saveChatDebounced = () => { n.chat++; }; tavern.saveMetadataDebounced = () => { n.meta++; };
+    reply = "小李 waves.\n<cast>小李</cast>"; await run();
+    const withLib = JSON.stringify(n);
+    st.npcLibUseJson = ""; n.set = n.now = n.chat = n.meta = 0; await run();
+    eq(withLib, JSON.stringify(n), "带着库提取，存设置 / 存聊天的次数跟不带库时一样（只读不存）");
+    eq(E("buildVisionUserPrompt")("正文", ""), prompt0, "把勾全去掉：请求又回到跟没建库时一字不差");
+    st.npcLibUseJson = JSON.stringify(map);
+
+    // 把锚点里的人物抄进库
+    $("grab").click();
+    let lib = E("ipeNpcActiveItem")().value;
+    ok(lib.indexOf(LIB) === 0 && /【苑无忧】\n外貌: adult woman, tall, long black hair$/.test(lib) && lib.split("【老王】").length === 2, "「把上面那套锚点里的人物抄进来」：库里没有的苑无忧抄进来，已有的老王不动", lib.slice(LIB.length));
+    ok(/抄进「现代都市」1 人：苑无忧；老王 库里已有，没动/.test(imgStatus(w)), "状态行说抄了谁、谁没动", imgStatus(w));
+
+    // 导出 / 导入
+    const pack = E("ipeImgPackBuild")("npc");
+    ok(pack.scope === "npc" && pack.npcLibs.length === 1 && pack.npcLibs[0].name === "现代都市" && pack.templates.length === 0 && pack.anchors.length === 0, "「导出全部库」的包里只有 NPC 库");
+    ok(E("ipeImgPackBuild")("anchors").npcLibs.length === 1, "「备份锚点」连 NPC 库一起带");
+    ok(E("ipeImgPackBuild")("all").npcLibs === undefined && E("ipeImgPackBuild")("current").npcLibs === undefined, "画风包里不带 NPC 库");
+    const share = E("ipePackShareText")("npc");
+    ok(/^🐚 小海螺 NPC 库「现代都市」｜4 个人物\n/.test(share) && share.indexOf("【🐚小海螺包·开始】") > 0, "「复制这套库」拷出来的是一段带记号的文字", share.slice(0, 60));
+    {
+        const b = boot(4); const st2 = imgApi(b.w, b.tavern, b.F, "x."); st2.guideState = "done"; b.w.confirm = () => true;
+        const r = b.w.eval("ipePackTextParse")(share);
+        ok(r.kind === "img" && b.w.eval("ipePackPlan")(r.kind, r.pack).rows.map(x => x.label + x.name + x.state + x.on).join() === "NPC 库现代都市addtrue", "别人贴进来：清单里列出「NPC 库 现代都市 · 新增」，默认勾着");
+        b.w.eval("ipePackApply")(r.kind, r.pack, { "npcLibs:0": true });
+        const got = b.w.eval("ipeNpcLibs")();
+        ok(got.length === 1 && got[0].value === lib && b.w.eval("ipeNpcConf")().use.join() === got[0].id, "导进来就勾着在用，拿到就能用", st2.npcLibUseJson);
+        ok(/在用 1 套 4 人/.test(b.w.document.querySelector("#ipe-npc > summary").textContent), "对方的界面跟着刷新");
+        const again = b.w.eval("ipePackPlan")(r.kind, r.pack).rows[0];
+        ok(again.state === "same", "再贴一次：认得出一模一样，不重复导");
+        st2.npcLibsJson = JSON.stringify([{ id: got[0].id, name: "现代都市", value: "【老王】\n外貌: MINE" }]);
+        st2.npcLibUseJson = JSON.stringify({ "*": { use: [], card: false } });
+        const r3 = b.w.eval("ipeImgPackImportText")(JSON.stringify(pack), { force: true });
+        ok(r3.npcLibs.replaced === 1 && r3.npcLibs.added === 0 && b.w.eval("ipeNpcLibs")()[0].value === lib && b.w.eval("ipeNpcConf")().use.length === 0, "同名的库导进来是覆盖正文；它原来没勾，就还是没勾", st2.npcLibUseJson);
+    }
+})();
+
 console.log("\n" + "\u2500".repeat(46));
 console.log(fail === 0 ? `\u5168\u90E8\u901A\u8FC7 \u2705  ${pass} \u9879` : `${pass} \u901A\u8FC7 / ${fail} \u5931\u8D25 \u274C`);
 process.exit(fail === 0 ? 0 : 1);

@@ -581,6 +581,27 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
         gc50.value = 'fixed'; gc50.dispatchEvent(new w.Event('change', { bubbles: true }));
         gt50.checked = false; gt50.dispatchEvent(new w.Event('change', { bubbles: true }));
         check(!d.querySelector('#ipe-gacha-tpl').checked && d.querySelector('#ipe-gacha > summary').textContent.indexOf('关着') >= 0 && w.eval('ipeGachaDraw()') === null, '都关回去：两边都是关着，提取时不抽');
+        // 2.51.0 👥 NPC 通用库：小面板、抽屉各一份，都在「这张卡 · 角色锚点」最下面；一边改另一边跟
+        for (const prefix of ['ipe', 'iped']) {
+            const g = id => d.querySelector('#' + prefix + '-' + id);
+            const home = prefix === 'ipe' ? d.querySelector('#ipe-section-char-anchors') : d.querySelector('#ipe-drawer [data-ipe-fold="drawer-image-anchors"]');
+            check(!!g('npc') && g('npc').tagName === 'DETAILS' && !g('npc').open && home.contains(g('npc')) && ['npc-slot', 'npc-name', 'npc-add', 'npc-delete', 'npc-use', 'npc-text', 'npc-grab', 'npc-card', 'npc-own', 'npc-info', 'npc-copy', 'npc-paste', 'npc-export'].every(x => !!g(x) && g('npc').contains(g(x))) && !!(g('cast-scan').compareDocumentPosition(g('npc')) & w.Node.DOCUMENT_POSITION_FOLLOWING), prefix + ' 「这张卡 · 角色锚点」最下面有「👥 NPC 通用库」折叠（默认收着），库的下拉、名字、正文、勾选、抄人物、复制粘贴导出都在里面');
+            check(g('npc-text').disabled && g('npc-name').disabled && g('npc-export').disabled && !g('npc-add').disabled, prefix + ' 还没建库：只有「新增一套库」能点');
+        }
+        w.eval('ipeInstallZoomButtons()');
+        check(!!d.querySelector('#ipe-npc-text').parentNode.querySelector('.ipe-zoom-btn') && !!d.querySelector('#iped-npc-text').parentNode.querySelector('.ipe-zoom-btn') && w.eval('ipeZoomTitleFor')(d.querySelector('#iped-npc-text')) === '👥 NPC 库', '库的正文框两边都有 ⤢ 放大编辑，弹层标题写着 NPC 库');
+        d.querySelector('#iped-npc-add').click();
+        const nn51 = d.querySelector('#iped-npc-name'); nn51.value = '常驻配角'; nn51.dispatchEvent(new w.Event('input', { bubbles: true })); nn51.dispatchEvent(new w.Event('change', { bubbles: true }));
+        check(d.querySelector('#ipe-npc-name').value === '常驻配角' && d.querySelector('#ipe-npc-slot').options.length === 1 && d.querySelector('#ipe-npc-slot').options[0].textContent === '✓ 常驻配角 · 0 人' && d.querySelector('#ipe-npc-use').checked && !d.querySelector('#ipe-npc-text').disabled, '在抽屉里新增一套、起名：小面板那边下拉、名字、「在用」的勾一起跟上', d.querySelector('#ipe-npc-slot').options[0] && d.querySelector('#ipe-npc-slot').options[0].textContent);
+        const nt51 = d.querySelector('#ipe-npc-text'); nt51.value = '【老王】\n外貌: grey-haired man, round glasses'; nt51.dispatchEvent(new w.Event('input', { bubbles: true }));
+        check(d.querySelector('#iped-npc-text').value === nt51.value, '在小面板里打字：抽屉那边的框边打边跟');
+        nt51.dispatchEvent(new w.Event('change', { bubbles: true }));
+        const sum51 = '👥 NPC 通用库 · 在用 1 套 1 人';
+        check(d.querySelector('#ipe-npc > summary').textContent === sum51 && d.querySelector('#iped-npc > summary').textContent === sum51 && d.querySelector('#iped-npc-slot').options[0].textContent === '✓ 常驻配角 · 1 人' && d.querySelector('#iped-cast-status').textContent.indexOf('NPC 库 1 人') >= 0 && d.querySelector('#ipe-cast-status').textContent.indexOf('NPC 库 1 人') >= 0, '写完一个人：两边折叠标题、下拉、人物锁那行都写着库里有 1 人', d.querySelector('#iped-cast-status').textContent);
+        const nu51 = d.querySelector('#ipe-npc-use'); nu51.checked = false; nu51.dispatchEvent(new w.Event('change', { bubbles: true }));
+        check(!d.querySelector('#iped-npc-use').checked && d.querySelector('#iped-npc > summary').textContent.indexOf('写一次，所有卡都认') >= 0 && d.querySelector('#iped-npc-info').textContent.indexOf('一套都没用') >= 0 && d.querySelector('#iped-cast-status').textContent.indexOf('NPC 库') < 0, '在小面板取消「在用」：抽屉那边的勾、标题、说明、人物锁那行一起变');
+        w.confirm = () => true; d.querySelector('#ipe-npc-delete').click();
+        check(w.eval('ipeNpcLibs().length') === 0 && d.querySelector('#iped-npc-text').disabled && d.querySelector('#iped-npc-text').value === '' && d.querySelector('#iped-npc-slot').options.length === 0, '删掉这套：两边回到「还没有库」');
         console.log('通过 ' + count + ' 项');
     } finally { w.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

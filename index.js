@@ -4,7 +4,7 @@
  */
 
 const EXT_NAME = "image-prompt-extractor";
-var IPE_VERSION = "2.50.1";
+var IPE_VERSION = "2.51.0";
 /* 内置生图包裹（2.14.0）：默认模板、新建模板的初值、挂账剥标签的兜底，都认这一个。
    之前是 image###…###；老聊天里已经注入过的 image### 楼仍按 IPE_LEGACY_IMAGE_TEMPLATE 剥，不留脏正文。 */
 var IPE_DEFAULT_IMAGE_TEMPLATE = "<draw>{Description}</draw>";
@@ -90,6 +90,9 @@ const DEFAULTS = {
     activeCommonBlock: "",
     commonCardLockJson: "{}",      // 2.47.0 同上：这张卡锁定的公共块 id（"(none)" = 锁的是不挂）
     gachaJson: "",         // 2.50.0 🎲 盲盒：{ "*": 通用那份, "<卡的键>": 这张卡自己那份 }，每份 { tpl, rule, common: fixed|follow|random, pt, pr, pc }；空 = 从没开过
+    npcLibsJson: "",               // 2.51.0 👥 NPC 通用库：[{ id, name, value }]，跨卡通用的人物段
+    npcLibUseJson: "",             // 2.51.0 哪几套在用：{ "*": conf, "<卡键>": conf }，conf = { use: [库 id], card: 重名时用这张卡锚点里的 }
+    activeNpcLib: "",              // 2.51.0 库的下拉里选着哪套（只管编辑）
     commonInUse: null,     // 2.46.0 现在挂的公共块：null = 还没定（升级后头一回载入时，按当时那个模板挂的那份定下来）/ "" = 不挂 / 公共块 id
     anchorPresetsJson: "",
     activeAnchorPreset: "anchor_1",
@@ -4574,6 +4577,7 @@ function ipeRefreshAnchorLockUI() {
         e.disabled = !k;
     });
     try { ipeCardOverviewRefresh(); } catch(eOv) {}
+    try { ipeNpcRefreshUI(); } catch(eNp) {}   // 2.51.0 NPC 库那一栏：换卡、换锚点都可能变（这张卡用哪份、重名几个）
 }
 
 /* ============================================================
@@ -6994,6 +6998,349 @@ function ipeImgBindLayerUI() {
 }
 
 /* ============================================================
+   👥 NPC 通用库（2.51.0）
+   原来每张卡只认自己那一套锚点：同一个 NPC（或者 user 自己的形象）要在十张卡里出现，就得往十套锚点里各贴一遍，改一处要改十处。
+   现在多一层「库」：库里的人写一次，哪张卡都认。可以建好几套（现代都市一套、古风一套……），每套勾不勾自己定；
+   勾的那份分「通用」和「这张卡单独一份」，跟 🎲 盲盒一个路子：npcLibUseJson = { "*": conf, "<卡键>": conf }，
+   conf = { use: [在用的库 id], card: 重名时用这张卡锚点里的 }。
+   并进去的办法：这张卡的锚点在前，在用的库接在后面，当成一整份锚点往下走——人物锁、<cast>、贴长相全是原来那一套。
+   重名（名字或别名对上）只留一边：默认留库里的（库就是为了到处一个写法，卡里那份多半是以前自动提取的），可以改成留这张卡锚点里的。
+   人物锁开着：库里的人每楼只多发一份名单，长相只贴入镜的；人物锁关着：整套库每楼都发给副 AI（老办法，库大了费字）。
+   一套库都没勾的时候，走的是跟以前一模一样的路。库存在扩展设置里；提取时只读不存。
+   ============================================================ */
+var ipeNpcListCache = null;   // { raw, list }
+var ipeNpcMapCache = null;    // { raw, map }
+var ipeNpcUseCache = null;    // { card, libs, use, key, res }：这张卡现在实际在用的那一整份，原文没变就不重拼
+var ipeNpcUiSig = "";
+
+function ipeNpcLibs() {
+    var raw = String(cfg().npcLibsJson || "");
+    if (ipeNpcListCache && ipeNpcListCache.raw === raw) return ipeNpcListCache.list;
+    var arr = ipeSafeJsonParse(raw, null), list = [];
+    (Array.isArray(arr) ? arr : []).forEach(function(it, i){
+        if (!it || typeof it !== "object") return;
+        list.push({ id: String(it.id || ("npc_" + (i + 1))), name: String(it.name || ("NPC 库" + (i + 1))), value: String(it.value || "") });
+    });
+    ipeNpcListCache = { raw: raw, list: list };
+    return list;
+}
+function ipeNpcSaveLibs(list) { save("npcLibsJson", JSON.stringify(list || [])); }
+function ipeNpcMap() {
+    var raw = String(cfg().npcLibUseJson || "");
+    if (!raw) return {};
+    if (ipeNpcMapCache && ipeNpcMapCache.raw === raw) return ipeNpcMapCache.map;
+    var m = ipeSafeJsonParse(raw, null);
+    if (!m || typeof m !== "object" || Array.isArray(m)) m = {};
+    ipeNpcMapCache = { raw: raw, map: m };
+    return m;
+}
+function ipeNpcNorm(c) {
+    c = (c && typeof c === "object") ? c : {};
+    return { use: Array.isArray(c.use) ? c.use.map(String) : [], card: c.card === true };
+}
+function ipeNpcCardKey() { try { return ipeAnchorCardKey() || ""; } catch(e) { return ""; } }
+function ipeNpcOwn() { var k = ipeNpcCardKey(); return !!(k && ipeNpcMap()[k]); }
+/* 这张卡按哪份来：自己有就用自己的，没有用通用的 */
+function ipeNpcConf() {
+    var m = ipeNpcMap(), k = ipeNpcCardKey();
+    return ipeNpcNorm((k && m[k]) || m["*"]);
+}
+function ipeNpcWrite(m) { saveCritical("npcLibUseJson", JSON.stringify(m)); }
+function ipeNpcSave(conf) {
+    var m = JSON.parse(JSON.stringify(ipeNpcMap())), k = ipeNpcCardKey();
+    m[(k && m[k]) ? k : "*"] = ipeNpcNorm(conf);
+    ipeNpcWrite(m);
+}
+function ipeNpcSetOwn(on) {
+    var k = ipeNpcCardKey(); if (!k) return false;
+    var m = JSON.parse(JSON.stringify(ipeNpcMap()));
+    if (on) { if (!m[k]) m[k] = ipeNpcNorm(m["*"]); } else delete m[k];
+    ipeNpcWrite(m);
+    return true;
+}
+/* 这张卡在用的那几套（按库的顺序；勾过又被删掉的不算） */
+function ipeNpcUsed(conf) {
+    conf = conf || ipeNpcConf();
+    if (!conf.use.length) return [];
+    return ipeNpcLibs().filter(function(l){ return conf.use.indexOf(l.id) >= 0; });
+}
+function ipeNpcActiveItem() {
+    var list = ipeNpcLibs(), id = String(cfg().activeNpcLib || "");
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return list[0] || null;
+}
+/* 新库默认勾上：通用那份勾，这张卡有自己那份的也勾（不然在这张卡上新建了却没在用，看着像坏了） */
+function ipeNpcTick(id, on, everywhere) {
+    var m = JSON.parse(JSON.stringify(ipeNpcMap())), k = ipeNpcCardKey();
+    var keys = everywhere ? ["*"].concat((k && m[k]) ? [k] : []) : [(k && m[k]) ? k : "*"];
+    keys.forEach(function(key){
+        var c = ipeNpcNorm(m[key]);
+        (Array.isArray(id) ? id : [id]).forEach(function(one){
+            var at = c.use.indexOf(one);
+            if (on && at < 0) c.use.push(one);
+            if (!on && at >= 0) c.use.splice(at, 1);
+        });
+        m[key] = c;
+    });
+    ipeNpcWrite(m);
+}
+function ipeNpcAdd(name, value) {
+    var list = ipeNpcLibs().slice(), id = ipeMakeId("npc");
+    list.push({ id: id, name: String(name || ("NPC 库" + (list.length + 1))), value: String(value || "") });
+    ipeNpcSaveLibs(list);
+    save("activeNpcLib", id);
+    ipeNpcTick(id, true, true);
+    return id;
+}
+function ipeNpcDelete() {
+    var it = ipeNpcActiveItem(); if (!it) return null;
+    var list = ipeNpcLibs().filter(function(l){ return l.id !== it.id; });
+    ipeNpcSaveLibs(list);
+    var m = JSON.parse(JSON.stringify(ipeNpcMap()));   // 每张卡勾过它的都摘掉
+    Object.keys(m).forEach(function(key){ var c = ipeNpcNorm(m[key]); c.use = c.use.filter(function(x){ return x !== it.id; }); m[key] = c; });
+    cfg().activeNpcLib = list[0] ? list[0].id : "";
+    ipeNpcWrite(m);
+    return it;
+}
+function ipeNpcSetField(field, val) {
+    var it = ipeNpcActiveItem(); if (!it) return false;
+    var list = ipeNpcLibs().map(function(l){ return l.id === it.id ? { id: l.id, name: field === "name" ? (String(val || "").trim() || l.name) : l.name, value: field === "value" ? String(val || "") : l.value } : l; });
+    ipeNpcSaveLibs(list);
+    return true;
+}
+
+/* 一段锚点里去掉指定名字的人物段（标题行起，到下一个标题行前）；drop = { 归一化的名字: true } */
+function ipeNpcDropSections(text, drop) {
+    var keep = [], skipping = false, any = false;
+    String(text || "").replace(/\r\n/g, "\n").split("\n").forEach(function(line){
+        var h = line.match(IPE_CAST_HEAD_RE);
+        if (h) { skipping = !!drop[ipeCastNorm(h[1])]; if (skipping) any = true; }
+        if (!skipping) keep.push(line);
+    });
+    return any ? keep.join("\n").replace(/\n{3,}/g, "\n\n").trim() : String(text || "").trim();
+}
+/* 只剩一个标题（或者只剩别名行）的段，整段不要了：库里的人物锁掉外貌行以后多半就剩个名字，名字和别名在人物锁名单里已经有了 */
+function ipeNpcDropBare(text) {
+    var lines = String(text || "").split("\n").filter(function(l){ return !/^\s*(别名|aliases|alias)\s*[:：]/i.test(l); }), keep = [];
+    for (var i = 0; i < lines.length; i++) {
+        if (IPE_CAST_HEAD_RE.test(lines[i])) {
+            var has = false;
+            for (var j = i + 1; j < lines.length && !IPE_CAST_HEAD_RE.test(lines[j]); j++) if (lines[j].trim()) { has = true; break; }
+            if (!has) continue;
+        }
+        keep.push(lines[i]);
+    }
+    return keep.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+/* 把这张卡的锚点和在用的库并成一份。
+   返回 { text 整份, cardText / libText 去重后的两半, cards 人物段（带 from：来自哪套库，卡里的是 ""）, libs [{ name, n }], clash [{ name, win, lose }] } */
+function ipeNpcCompose(cardText, libs, cardWins) {
+    var srcs = [{ from: "", text: String(cardText || "") }].concat(libs.map(function(l){ return { from: l.name || "NPC 库", text: String(l.value || "") }; }));
+    var order = cardWins ? srcs : srcs.slice(1).concat([srcs[0]]);
+    var taken = [], clash = [];
+    order.forEach(function(src){
+        src.drop = {}; src.n = 0;
+        ipeCastParse(src.text).forEach(function(c){
+            var hit = null;
+            [c.name].concat(c.aliases).some(function(key){ hit = ipeCastFind(taken, key); return !!hit; });
+            if (hit) { src.drop[ipeCastNorm(c.name)] = true; clash.push({ name: c.name, win: hit.from, lose: src.from }); return; }
+            taken.push({ name: c.name, aliases: c.aliases, look: c.look, from: src.from }); src.n++;
+        });
+    });
+    srcs.forEach(function(src){ src.out = ipeNpcDropSections(src.text, src.drop); });
+    var libText = srcs.slice(1).map(function(s){ return s.out; }).filter(Boolean).join("\n\n");
+    var text = [srcs[0].out, libText].filter(Boolean).join("\n\n");
+    var fromOf = {}; taken.forEach(function(t){ fromOf[ipeCastNorm(t.name)] = t.from; });
+    var cards = ipeCastParse(text);   // 顺序：卡里的在前，库里的在后
+    cards.forEach(function(c){ c.from = fromOf[ipeCastNorm(c.name)] || ""; });
+    return { text: text, cardText: srcs[0].out, libText: libText, cards: cards,
+             libs: srcs.slice(1).map(function(s){ return { name: s.from, n: s.n }; }), clash: clash };
+}
+/* 这张卡现在实际在用的那一整份锚点。没勾库 = 就是这张卡自己的锚点，跟以前一样 */
+function ipeNpcInUse() {
+    var cardText = ipeStripBuiltInAnchorGuide(ipeGetAnchorValue());
+    var c = cfg(), libsRaw = String(c.npcLibsJson || ""), useRaw = String(c.npcLibUseJson || ""), key = (libsRaw && useRaw) ? ipeNpcCardKey() : "";
+    var h = ipeNpcUseCache;
+    if (h && h.card === cardText && h.libs === libsRaw && h.use === useRaw && h.key === key) return h.res;
+    var conf = (libsRaw && useRaw) ? ipeNpcConf() : null, used = conf ? ipeNpcUsed(conf) : [], res;
+    if (!used.length) res = { text: cardText, cardText: cardText, libText: "", cards: ipeCastParse(cardText), libs: [], clash: [] };
+    else res = ipeNpcCompose(cardText, used, conf.card);
+    ipeNpcUseCache = { card: cardText, libs: libsRaw, use: useRaw, key: key, res: res };
+    return res;
+}
+/* 人物锁开着时发给副 AI 的那份：外貌行由插件贴，不发；库那一半连只剩名字的空段也不发 */
+function ipeNpcForAI(u) {
+    if (u.ai == null) {   // 锚点和库的原文没变就只整理一次，记在这份结果上：库里八九十个人时每楼重新整理要多花几毫秒
+        u.ai = !u.libText ? ipeCastStripCards(u.text)
+            : [ipeCastStripCards(u.cardText), ipeNpcDropBare(ipeCastStripCards(u.libText))].filter(Boolean).join("\n\n");
+    }
+    return u.ai;
+}
+/* 把下拉里选着的那套锚点里的人物抄进当前这套库：库里已经有的（名字或别名对上）不动 */
+function ipeNpcGrab() {
+    var it = ipeNpcActiveItem(); if (!it) return null;
+    var src = ipeCastParse(ipeStripBuiltInAnchorGuide(String((ipeGetActiveAnchorItem() || {}).value || "")));
+    var have = ipeCastParse(it.value), added = [], skipped = [];
+    src.forEach(function(c){
+        var hit = null;
+        [c.name].concat(c.aliases).some(function(key){ hit = ipeCastFind(have, key); return !!hit; });
+        if (hit) { skipped.push(c.name); return; }
+        have.push(c); added.push(c);
+    });
+    if (added.length) {
+        var more = added.map(function(c){ return "【" + c.name + "】\n外貌: " + c.look + (c.aliases.length ? "\n别名: " + c.aliases.join(", ") : ""); }).join("\n\n");
+        ipeNpcSetField("value", [String(it.value || "").trim(), more].filter(Boolean).join("\n\n"));
+        ipeSaveNow();
+    }
+    return { added: added.map(function(c){ return c.name; }), skipped: skipped, total: src.length };
+}
+function ipeNpcDiag() {
+    var libs = ipeNpcLibs(); if (!libs.length) return "还没建库";
+    var conf = ipeNpcConf(), u = ipeNpcInUse();
+    return "共 " + libs.length + " 套｜" + (ipeNpcOwn() ? "这张卡单独一份" : "按通用那份") + "｜在用："
+        + (u.libs.length ? u.libs.map(function(l){ return "「" + l.name + "」" + l.n + " 人"; }).join("、") : "一套都没勾")
+        + "｜重名用" + (conf.card ? "这张卡锚点里的" : "库里的")
+        + (u.clash.length ? "｜重名 " + u.clash.length + " 个：" + u.clash.slice(0, 8).map(function(x){ return x.name; }).join("、") : "");
+}
+/* ---- NPC 通用库的界面：「这张卡 · 角色锚点」最下面一个折叠（浮窗、抽屉各一份） ---- */
+var IPE_NPC_HINT = "跨卡通用的人物写在这儿，写一次所有卡都认：常驻 NPC、你自己（user）的形象都行。可以建好几套，每套勾不勾自己定。\n写法跟锚点一样，一人一段：\n【名字】\n外貌: adult woman, 25, long black hair, …\n别名: 小名, English Name（可不写）\n人物锁开着时，每楼只贴入镜那几个人的外貌；库再大，请求里只多一份名单。";
+function ipeNpcBuild(d, p, panel) {
+    var f = ipeUiFold(d, p + "-npc", "👥 NPC 通用库", false);
+    f.fold.id = p + "-npc"; f.fold.classList.add("ipe-npc");
+    var b = f.body;
+    function hint(id, text) {
+        var h = d.createElement("div"); if (id) h.id = id;
+        if (panel) h.className = "ipe-hint"; else h.style.cssText = "color:#888;font-size:12px;margin:4px 0";
+        h.style.whiteSpace = "pre-line"; h.textContent = text || ""; b.appendChild(h); return h;
+    }
+    function btn(id, text, row) {
+        var x = d.createElement(panel ? "button" : "input"); x.id = id; x.type = "button";
+        if (panel) { x.className = "ipe-btn"; x.textContent = text; } else { x.className = "menu_button"; x.value = text; }
+        row.appendChild(x); return x;
+    }
+    function field(text, el) {
+        var l = d.createElement("label"); l.appendChild(d.createTextNode(text));
+        if (panel) { l.appendChild(el); b.appendChild(l); } else { b.appendChild(l); el.classList.add("text_pole"); b.appendChild(el); }
+        return el;
+    }
+    function check(id, text) {
+        var l = d.createElement("label"); l.style.cssText = "display:flex;align-items:center;gap:6px;flex-direction:row;margin:8px 0";
+        var c = d.createElement("input"); c.type = "checkbox"; c.id = id;
+        l.appendChild(d.createTextNode(text + " ")); l.appendChild(c); b.appendChild(l); return c;
+    }
+    hint("", IPE_NPC_HINT);
+    var slot = d.createElement("select"); slot.id = p + "-npc-slot"; field("库", slot);
+    var name = d.createElement("input"); name.type = "text"; name.id = p + "-npc-name"; name.placeholder = "例如：现代都市 NPC / 古风 NPC / 我自己"; field("库的名字", name);
+    var r1 = ipeUiActions(d, panel); b.appendChild(r1);
+    var add = btn(p + "-npc-add", "新增一套库", r1), del = btn(p + "-npc-delete", "删除当前", r1);
+    var use = check(p + "-npc-use", "这套库在用");
+    var ta = d.createElement("textarea"); ta.id = p + "-npc-text"; ta.rows = 6; if (!panel) ta.className = "text_pole";
+    ta.placeholder = "【名字】\n外貌: adult man, 30, short black hair, …\n别名: 小名, English Name";
+    b.appendChild(ta);
+    var r2 = ipeUiActions(d, panel); b.appendChild(r2);
+    var grab = btn(p + "-npc-grab", "⬇ 把上面那套锚点里的人物抄进来", r2);
+    var card = check(p + "-npc-card", "重名时用这张卡锚点里的");
+    var own = check(p + "-npc-own", "这张卡单独一份");
+    hint(p + "-npc-info", "");
+    var r3 = ipeUiActions(d, panel); b.appendChild(r3);
+    var copy = btn(p + "-npc-copy", "📋 复制这套库", r3), paste = btn(p + "-npc-paste", "📥 粘贴导入", r3), exp = btn(p + "-npc-export", "⬇ 导出全部库", r3);
+
+    function other(suffix) { return q("#" + (panel ? "iped" : "ipe") + "-npc-" + suffix); }
+    function done(msg, color) { ipeNpcRefreshUI(); if (msg) setStatus(msg, color || "#6ec577"); }
+    slot.addEventListener("change", function(){ save("activeNpcLib", slot.value); ipeNpcRefreshUI(); });
+    name.addEventListener("input", function(){ ipeNpcSetField("name", name.value); var o = other("name"); if (o && o !== name) o.value = name.value; });
+    name.addEventListener("change", function(){ ipeNpcSetField("name", name.value); ipeSaveNow(); done(); });
+    ta.addEventListener("input", function(){ ipeNpcSetField("value", ta.value); var o = other("text"); if (o && o !== ta) o.value = ta.value; });
+    ta.addEventListener("change", function(){ ipeNpcSetField("value", ta.value); ipeSaveNow(); done(); });
+    add.addEventListener("click", function(){
+        ipeNpcAdd(); ipeSaveNow();
+        var it = ipeNpcActiveItem();
+        done("👥 新建了「" + it.name + "」，已经勾上在用。把人物一段一段写进去，或者点「把上面那套锚点里的人物抄进来」");
+    });
+    del.addEventListener("click", function(){
+        var it = ipeNpcActiveItem(); if (!it) return;
+        var n = ipeCastParse(it.value).length, okc = true;
+        if (String(it.value || "").trim()) {
+            try { var rw = ipeRootWindow(); if (rw && typeof rw.confirm === "function") okc = rw.confirm("删掉 NPC 库「" + it.name + "」？\n里面有 " + (n ? n + " 个人物" : String(it.value).trim().length + " 个字") + "，删了找不回来。"); } catch(e) {}
+        }
+        if (!okc) return;
+        ipeNpcDelete();
+        done("👥 已删除 NPC 库「" + it.name + "」");
+    });
+    use.addEventListener("change", function(){
+        var it = ipeNpcActiveItem(); if (!it) { use.checked = false; return; }
+        ipeNpcTick(it.id, !!use.checked, false);
+        var where = ipeNpcOwn() ? "「" + (ipeAnchorCardLabel() || "这张卡") + "」" : "所有没单独设过的卡";
+        done(use.checked ? "👥 「" + it.name + "」在用了：" + where + "提取时都认里面的人" : "👥 「" + it.name + "」不用了：" + where + "提取时不带它");
+    });
+    card.addEventListener("change", function(){
+        var conf = ipeNpcConf(); conf.card = !!card.checked; ipeNpcSave(conf);
+        done(card.checked ? "👥 重名时用这张卡锚点里的写法" : "👥 重名时用库里的写法");
+    });
+    own.addEventListener("change", function(){
+        var label = ipeAnchorCardLabel() || "这张卡";
+        if (!ipeNpcSetOwn(!!own.checked)) { own.checked = false; done("先打开一张角色卡的聊天", "#d4726a"); return; }
+        done(own.checked ? "👥 「" + label + "」有自己那份了：先照通用那份抄了一份，以后在这张卡上勾的只管这张卡"
+                         : "👥 「" + label + "」不单独设了：回去用通用那份");
+    });
+    grab.addEventListener("click", function(){
+        var it = ipeNpcActiveItem(), an = ipeGetActiveAnchorItem(), r = ipeNpcGrab();
+        if (!r) { done("先新增一套库", "#d4726a"); return; }
+        if (!r.total) { done("锚点「" + ((an && an.name) || "") + "」里没认出人物段（要有【名字】和 外貌: 两行）。先点「🔍 自动提取人物外貌」，或者照这个写法手写", "#c9a227"); return; }
+        done(r.added.length
+            ? "👥 抄进「" + it.name + "」" + r.added.length + " 人：" + r.added.join("、") + (r.skipped.length ? "；" + r.skipped.join("、") + " 库里已有，没动" : "") + "。不想通用的（比如这张卡的主角）在框里删掉那一段就行"
+            : "👥 这套锚点里的 " + r.total + " 个人库里都有了，没动", r.added.length ? "#6ec577" : "#c9a227");
+    });
+    copy.addEventListener("click", function(){
+        if (!ipeNpcActiveItem()) { done("先新增一套库", "#d4726a"); return; }
+        ipePackCopy("npc", copy);
+    });
+    paste.addEventListener("click", function(){ ipePackPasteOpen(); });
+    exp.addEventListener("click", function(){
+        if (!ipeNpcLibs().length) { done("还没有库可以导出", "#d4726a"); return; }
+        ipeImgPackExport("npc");
+    });
+    return f.fold;
+}
+function ipeNpcRefreshUI() {
+    var has = false; ["ipe", "iped"].forEach(function(p){ if (q("#" + p + "-npc")) has = true; });
+    if (!has) return;
+    var libs = ipeNpcLibs(), it = ipeNpcActiveItem(), conf = ipeNpcConf(), u = ipeNpcInUse();
+    var k = ipeNpcCardKey(), own = ipeNpcOwn(), label = ipeAnchorCardLabel() || "这张卡";
+    var people = 0; u.libs.forEach(function(l){ people += l.n; });
+    var shown = libs.map(function(l){
+        return { id: l.id, name: (conf.use.indexOf(l.id) >= 0 ? "✓ " : "　 ") + l.name + " · " + ipeCastParse(l.value).length + " 人" };
+    });
+    var lines = [];
+    if (!libs.length) lines.push("还没有库。点「新增一套库」建第一套。");
+    else {
+        lines.push(u.libs.length ? (k ? "这张卡" : "现在") + "在用 " + u.libs.length + " 套：" + u.libs.map(function(l){ return "「" + l.name + "」" + l.n + " 人"; }).join("、") + "。"
+                                 : "现在一套都没用：选一套，勾上「这套库在用」才算数。");
+        if (u.clash.length) lines.push("重名 " + u.clash.length + " 个（" + u.clash.slice(0, 6).map(function(x){ return x.name; }).join("、") + (u.clash.length > 6 ? "…" : "") + "）：用" + (conf.card ? "这张卡锚点里的" : "库里的") + "。");
+        if (it && String(it.value || "").trim() && !ipeCastParse(it.value).length) lines.push("⚠ 「" + it.name + "」里没认出人物段：要写成【名字】一行、外貌: … 一行，人物锁才能只贴入镜的人。");
+        if (u.libs.length && !ipeCastLockOn()) lines.push("⚠ 人物锁关着：在用的库每楼整套发给副 AI，库大了费字。开着人物锁就只贴入镜的人。");
+        if (!u.clash.length && u.libs.length) lines.push("跟这张卡锚点里重名的人，默认用库里的写法。");
+        lines.push(!k ? "没有打开角色卡：勾哪几套、重名用谁的，改的是通用那份。" : (own ? "勾哪几套、重名用谁的：现在改的是「" + label + "」自己这份，别的卡不受影响。" : "勾哪几套、重名用谁的：现在改的是通用那份，没单独设过的卡都按它来。"));
+    }
+    var title = u.libs.length ? "👥 NPC 通用库 · 在用 " + u.libs.length + " 套 " + people + " 人" : "👥 NPC 通用库（写一次，所有卡都认）", info = lines.join("\n");
+    ["ipe", "iped"].forEach(function(p){
+        var box = q("#" + p + "-npc"); if (!box) return;
+        var act = box.ownerDocument.activeElement;
+        function el(s) { return box.querySelector("#" + p + "-npc-" + s); }
+        ipeGachaPut(box.querySelector(":scope > summary"), title); ipeGachaPut(el("info"), info);
+        if (act !== el("slot")) ipeFillSelect(p + "-npc-slot", shown, it ? it.id : "");
+        var nm = el("name"), ta = el("text"), use = el("use"), card = el("card"), ow = el("own");
+        if (nm !== act && nm.value !== (it ? it.name : "")) nm.value = it ? it.name : "";
+        if (ta !== act && ta.value !== (it ? it.value : "")) ta.value = it ? it.value : "";
+        use.checked = !!(it && conf.use.indexOf(it.id) >= 0);
+        card.checked = conf.card; ow.checked = own; ow.disabled = !k;
+        [nm, ta, use, el("delete"), el("grab"), el("copy")].forEach(function(x){ if (x) x.disabled = !it; });
+        el("export").disabled = !libs.length;
+    });
+    try { ipeCastRefreshUI(); } catch(eC) {}   // 人物锁那行「已锁定几个人物」跟着变
+}
+
+/* ============================================================
    🧷 人物锁（2.20.0 起；2.22.0 只锁长相）
    老路：角色锚点整段交给副 AI，由它"按锚点校准外貌"后改写进 Description。
    副 AI 每次措辞都不一样——今天 short black hair，明天 dark cropped hair，
@@ -7046,7 +7393,7 @@ function ipeCastStripCards(text) {
     });
     return keep.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
-function ipeCastCards() { return ipeCastParse(ipeStripBuiltInAnchorGuide(ipeGetAnchorValue())); }
+function ipeCastCards() { return ipeNpcInUse().cards; }   // 2.51.0 这张卡的锚点 + 在用的 NPC 库；没勾库就是这张卡自己的
 function ipeCastLockOn() { return cfg().imgCastLock !== false; }
 function ipeCastActive() { return ipeCastLockOn() && ipeCastCards().length > 0; }
 
@@ -7110,11 +7457,24 @@ function ipeCastStripTags(txt) {
    2.22.3 前只认 <cast>：副 AI 在 <cast> 里写 NONE、写拼音、漏人时一个都不贴，
    可规则又叫它别写外貌——描述里明明写了「陆籍北 stands…」，外貌两边都没有。
    描述里点名就说明这人在画面里，照贴。 */
+/* 描述里有没有点到这个名字。英文名要整词才算：别名 Li 不该被 light 带出来，Ann 不该被 Anna 带出来
+   （2.51.0：名单接上 NPC 库以后人多了，短别名撞上普通单词的机会跟着多）。中文名照旧，出现就算。 */
+function ipeCastMentioned(low, key) {
+    var at = low.indexOf(key);
+    if (at < 0) return false;
+    if (!/^[\x20-\x7e]+$/.test(key)) return true;
+    function isWord(ch) { return !!ch && /[a-z0-9]/.test(ch); }
+    while (at >= 0) {
+        if (!(isWord(key.charAt(0)) && isWord(low.charAt(at - 1))) && !(isWord(key.charAt(key.length - 1)) && isWord(low.charAt(at + key.length)))) return true;
+        at = low.indexOf(key, at + 1);
+    }
+    return false;
+}
 function ipeCastResolve(cards, castVal, fallbackText) {
     var hit = {}, uCard = ipeCastUserCard(cards);
     var low = String(fallbackText || "").toLowerCase();
     cards.forEach(function(c){
-        [c.name].concat(c.aliases).forEach(function(k){ if (k && low.indexOf(k.toLowerCase()) >= 0) hit[c.name] = true; });
+        [c.name].concat(c.aliases).forEach(function(k){ if (k && ipeCastMentioned(low, k.toLowerCase())) hit[c.name] = true; });
     });
     if (castVal != null) {
         if (!/^\s*(none|无|没有)?\s*$/i.test(castVal)) {
@@ -7135,7 +7495,7 @@ function ipeCastProcess(raw) {
     if (!cards.length) return null;
     var t = ipeCastStripTags(raw);
     var present = ipeCastResolve(cards, t.cast, t.text);
-    var note = present.length ? "🧷 人物锁：" + present.map(function(c){ return c.name; }).join("、") : "🧷 本楼没有锁定人物入镜";
+    var note = present.length ? "🧷 人物锁：" + present.map(function(c){ return c.name + (c.from ? "（库）" : ""); }).join("、") : "🧷 本楼没有锁定人物入镜";
     if (!present.length && t.cast) note += "（副 AI 的 <cast> 写的是「" + t.cast.slice(0, 40) + "」，锚点里对不上号）";
     try { console.log("[IPE] 🧷 人物锁", { cast: t.cast, present: present.map(function(c){ return c.name; }), cards: cards.map(function(c){ return c.name; }) }); } catch(e) {}
     return { text: t.text, block: ipeCastBlock(present), names: present.map(function(c){ return c.name; }), note: note };
@@ -7149,11 +7509,12 @@ function ipeCastTemperature() {
 }
 function ipeCastRefreshUI() {
     var cards = ipeCastCards(), on = ipeCastLockOn();
+    var libN = cards.filter(function(c){ return !!c.from; }).length;   // 2.51.0 来自 NPC 库的只报个数，名字在库那一栏看
     ["ipe-cast-lock", "iped-cast-lock"].forEach(function(id){ var el = q("#" + id); if (el) el.checked = on; });
     ["ipe-cast-status", "iped-cast-status"].forEach(function(id){
         var el = q("#" + id); if (!el) return;
         el.textContent = !on ? "人物锁关着：锚点整段交给副 AI（老办法）"
-            : cards.length ? "已锁定 " + cards.length + " 个人物：" + cards.map(function(c){ return c.name; }).join("、") + "。每楼只贴入镜人物的外貌，写法固定"
+            : cards.length ? "已锁定 " + cards.length + " 个人物：" + cards.filter(function(c){ return !c.from; }).map(function(c){ return c.name; }).concat(libN ? ["NPC 库 " + libN + " 人"] : []).join("、") + "。每楼只贴入镜人物的外貌，写法固定"
             : "当前锚点没有可锁定的外貌，照旧交给副 AI。点下面「🔍 自动提取人物外貌」就能用上";
     });
     ["ipe-img-temp", "iped-img-temp"].forEach(function(id){
@@ -7535,10 +7896,11 @@ function buildVisionUserPrompt(text, supplement, lockOverride) {
     var c = cfg();
     var user = ipeCardOrderBlock();   // 2.28.0 本卡长期指令打头，最高优先级
 
-    var activeAnchors = ipeStripBuiltInAnchorGuide(ipeGetAnchorValue());
+    var inUse = ipeNpcInUse();   // 2.51.0 这张卡的锚点 + 在用的 NPC 库（重名只留一边）；没勾库就是这张卡自己的锚点
+    var activeAnchors = inUse.text;
     /* 人物锁开着时，锁定人物的外貌行由插件贴，不用再发给副 AI（名字在人物锁约定里）；
        锚点里其余自由文字照发。锚点再长，每楼的请求也不跟着涨。 */
-    var anchorsForAI = (ipeCastLockOn() && ipeCastCards().length) ? ipeCastStripCards(activeAnchors) : activeAnchors;
+    var anchorsForAI = (ipeCastLockOn() && inUse.cards.length) ? ipeNpcForAI(inUse) : activeAnchors;
     if (activeAnchors) {
         user += "【角色锚点使用规则】\n" + ipeGetAnchorUsageGuide() + "\n\n";
         if (anchorsForAI) user += "【角色外貌锚点】\n" + anchorsForAI + "\n\n";
@@ -7895,6 +8257,7 @@ function ipeDiagReport() {
             + "｜本卡要点：" + (note ? "「" + (note.name || "") + "」" + (String(note.value || "").trim() ? "" : "（空的）") : "还没选（不发）")
             + "｜本卡长期指令：" + (ord.trim() ? ord.trim().length + " 字" : "没写");
     });
+    line("NPC库", function(){ return ipeNpcDiag(); });
     line("生图开关", function(){ return "自动提取 " + onoff(c.enabled) + "｜自动注入 " + onoff(c.autoInject) + "｜开场白也出图 " + onoff(c.imgAutoGreeting !== false) + "｜分层提取 " + onoff(ipeImgLayeredOn()); });
     line("生图进度", function(){
         return (currentIdx >= 0 ? "盯着" + ipeFloorLabel(currentIdx + 1) : "还没定位楼（按钮会盯最后一条 AI 楼）")
@@ -9430,6 +9793,7 @@ function ipeArrangeImageLayout() {
             apiBody.appendChild(pf.fold);
             ipeUiMove(pf.body, [p + "-img-stream", p + "-img-open", p + "-img-temp", p + "-img-effort", p + "-native"]);
         }
+        try { var anBody = body("anchors"); if (anBody) anBody.appendChild(ipeNpcBuild(d, p, panel)); } catch(eNp) {}   // 2.51.0 👥 NPC 通用库：「这张卡」最下面一个折叠
         var more = root.querySelector("details.ipe-cast-more");
         if (more && !more.querySelector("input,select,textarea")) more.remove();
         // ③ 公共块只服务画风模板：并进去当子折叠
@@ -9867,6 +10231,10 @@ var IPE_IMG_PACK_FMT = "ipe-image-pack";
    _v 1 的旧包照常导入：没有公共块，导进来的模板默认不挂（旧正文里多半还带着通用段落）。 */
 var IPE_IMG_PACK_VER = 2;
 
+function ipeNpcPackList(onlyCur) {
+    var cur = ipeNpcActiveItem();
+    return ipeNpcLibs().filter(function(l){ return !onlyCur || (cur && l.id === cur.id); }).map(function(l){ return { id: l.id, name: l.name, value: String(l.value || "") }; });
+}
 function ipeImgPackBuild(scope) {
     /* 角色锚点是每个人自己卡的东西，跟画风包不混：all / current 都不带锚点；
        只有 scope === "anchors" 才导出锚点（给自己备份、换设备用）。 */
@@ -9874,7 +10242,12 @@ function ipeImgPackBuild(scope) {
         var al = ipeGetAnchorPresets(), ao = [];
         for (var k = 0; k < al.length; k++) if (al[k]) ao.push({ id: al[k].id, name: al[k].name, value: String(al[k].value || "") });
         return { _fmt: IPE_IMG_PACK_FMT, _v: IPE_IMG_PACK_VER, exportedAt: new Date().toISOString(), pluginVersion: IPE_VERSION, scope: "anchors",
-                 templates: [], commons: [], rules: [], systemPrompts: [], anchors: ao, anchorGuide: "" };
+                 templates: [], commons: [], rules: [], systemPrompts: [], anchors: ao, anchorGuide: "", npcLibs: ipeNpcPackList(false) };   // 2.51.0 备份锚点连 NPC 库一起带
+    }
+    /* 2.51.0 NPC 库单独成包：npc = 全部库，npc-current = 下拉里选着的那一套（复制成文字发人用）。老版本读到这种包会说「包是空的」，不会坏 */
+    if (scope === "npc" || scope === "npc-current") {
+        return { _fmt: IPE_IMG_PACK_FMT, _v: IPE_IMG_PACK_VER, exportedAt: new Date().toISOString(), pluginVersion: IPE_VERSION, scope: "npc",
+                 templates: [], commons: [], rules: [], systemPrompts: [], anchors: [], anchorGuide: "", npcLibs: ipeNpcPackList(scope === "npc-current") };
     }
     var onlyCur = scope === "current";
     function pick(list, activeId) {
@@ -9931,7 +10304,8 @@ function ipeToast(msg, ok) {
 function ipeImgPackExport(scope) {
     var pack = ipeImgPackBuild(scope);
     var n = pack.templates.length + pack.rules.length + pack.systemPrompts.length + pack.anchors.length;
-    var name = (pack.scope === "anchors" ? "ipe-anchors-" : "ipe-image-pack-" + (pack.scope === "current" ? "current-" : "")) + new Date().toISOString().slice(0, 10) + ".json";
+    var npcN = (pack.npcLibs || []).length;
+    var name = (pack.scope === "npc" ? "ipe-npc-libs-" : pack.scope === "anchors" ? "ipe-anchors-" : "ipe-image-pack-" + (pack.scope === "current" ? "current-" : "")) + new Date().toISOString().slice(0, 10) + ".json";
     try {
         var blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
         var url  = URL.createObjectURL(blob);
@@ -9939,8 +10313,9 @@ function ipeImgPackExport(scope) {
         a.href = url; a.download = name;
         document.body.appendChild(a); a.click();
         setTimeout(function(){ try { document.body.removeChild(a); URL.revokeObjectURL(url); } catch(e){} }, 200);
-        ipeToast(pack.scope === "anchors"
-            ? "已导出 " + name + "：角色锚点 " + pack.anchors.length + " 套（只给自己备份用，别分享）"
+        ipeToast(pack.scope === "npc" ? "已导出 " + name + "：NPC 库 " + npcN + " 套。换设备、发给别人都用它：对方点「⬆ 导入预设包」选这个文件"
+            : pack.scope === "anchors"
+            ? "已导出 " + name + "：角色锚点 " + pack.anchors.length + " 套" + (npcN ? " + NPC 库 " + npcN + " 套" : "") + "（只给自己备份用，别分享）"
             : "已导出 " + name + "：模板 " + pack.templates.length + (pack.commons.length ? " / 公共块 " + pack.commons.length : "") + " / 规则 " + pack.rules.length
               + " / 系统提示 " + pack.systemPrompts.length + (pack.anchorGuide ? " / 通用锚点规则" : "") + "（不含角色锚点、API 与密钥）", true);
         return true;
@@ -10033,7 +10408,8 @@ function ipeImgPackPreview(pack) {
         commons: count(ipeGetCommonBlocks(), pack.commons),
         rules: count(ipeGetRulePresets(), pack.rules, ipeImgPackRuleOpts(pack, null)),
         systemPrompts: count(ipeGetSystemPromptPresets(), pack.systemPrompts, { matchIdFirst: true, fixedSlots: true }),
-        anchors: count(ipeGetAnchorPresets(), pack.anchors)
+        anchors: count(ipeGetAnchorPresets(), pack.anchors),
+        npcLibs: count(ipeNpcLibs(), pack.npcLibs)
     };
 }
 
@@ -10041,7 +10417,7 @@ function ipeImgPackNormalize(parsed) {
     if (Array.isArray(parsed)) return { _fmt: IPE_IMG_PACK_FMT, templates: parsed };     // 裸数组当模板表
     if (!parsed || typeof parsed !== "object") return null;
     if (parsed._fmt && parsed._fmt !== IPE_IMG_PACK_FMT) return null;
-    var has = ["templates", "commons", "rules", "systemPrompts", "anchors", "anchorGuide"].some(function(k){ return k in parsed; });
+    var has = ["templates", "commons", "rules", "systemPrompts", "anchors", "anchorGuide", "npcLibs"].some(function(k){ return k in parsed; });
     return has ? parsed : null;
 }
 
@@ -10054,8 +10430,8 @@ function ipeImgPackImportText(txt, opts) {
     if (!pack) { ipeToast("导入失败：这不是小海螺的生图预设包（也不是模板数组）", false); return null; }
 
     var pv = ipeImgPackPreview(pack);
-    var totalRep = pv.templates.replaced + pv.commons.replaced + pv.rules.replaced + pv.systemPrompts.replaced + (pack.scope === "anchors" ? pv.anchors.replaced : 0);
-    var totalAdd = pv.templates.added + pv.commons.added + pv.rules.added + pv.systemPrompts.added + (pack.scope === "anchors" ? pv.anchors.added : 0);
+    var totalRep = pv.templates.replaced + pv.commons.replaced + pv.rules.replaced + pv.systemPrompts.replaced + pv.npcLibs.replaced + (pack.scope === "anchors" ? pv.anchors.replaced : 0);
+    var totalAdd = pv.templates.added + pv.commons.added + pv.rules.added + pv.systemPrompts.added + pv.npcLibs.added + (pack.scope === "anchors" ? pv.anchors.added : 0);
     var guideIn = String(pack.anchorGuide || "").trim();
     var guideChange = !!guideIn && guideIn !== String(cfg().anchorUsageGuide || "").trim();
     if (!opts.force && (totalRep > 0 || guideChange)) {
@@ -10065,6 +10441,7 @@ function ipeImgPackImportText(txt, opts) {
             + (pv.rules.replaced ? "（规则 " + pv.rules.replaced + "）" : "")
             + (pv.systemPrompts.replaced ? "（系统提示 " + pv.systemPrompts.replaced + "）" : "")
             + (pv.anchors.replaced ? "（锚点 " + pv.anchors.replaced + "）" : "")
+            + (pv.npcLibs.replaced ? "（NPC 库 " + pv.npcLibs.replaced + "）" : "")
             + (guideChange ? "，并替换通用锚点规则" : "")
             + "；另新增 " + totalAdd + " 个。\n继续吗？（取消 = 什么都不动）";
         var okc = true;
@@ -10091,6 +10468,15 @@ function ipeImgPackImportText(txt, opts) {
     var r3 = ipeImgPackMergeList(sys, pack.systemPrompts, "sys", { matchIdFirst: true, fixedSlots: true });
     var r4 = wantAnchors ? ipeImgPackMergeList(anc, pack.anchors, "anchor") : { added: 0, replaced: 0, skipped: anchorsN };
     ipeSaveBaseTemplates(tpl); ipeSaveRulePresets(rul); ipeSaveSystemPromptPresets(sys); ipeSaveAnchorPresets(anc);
+    /* 2.51.0 NPC 库：按名字合并；新进来的默认勾上在用（拿到就能用），同名覆盖的不动它原来勾没勾 */
+    var npc = ipeNpcLibs().map(function(l){ return { id: l.id, name: l.name, value: l.value }; }), npcHad = {};
+    npc.forEach(function(l){ npcHad[l.id] = true; });
+    var r6 = ipeImgPackMergeList(npc, pack.npcLibs, "npc");
+    if (r6.added || r6.replaced) {
+        ipeNpcSaveLibs(npc);
+        var npcNew = npc.filter(function(l){ return !npcHad[l.id]; }).map(function(l){ return l.id; });
+        if (npcNew.length) ipeNpcTick(npcNew, true, true);
+    }
     if (guideChange) {
         ipeSetAnchorUsageGuide(guideIn === IPE_DEFAULT_ANCHOR_USAGE_GUIDE ? "" : guideIn);
         ["ipe-anchor-guide-editor","iped-anchor-guide-editor"].forEach(function(id){ var el = q("#" + id); if (el) el.value = ipeGetAnchorUsageGuide(); });
@@ -10098,9 +10484,9 @@ function ipeImgPackImportText(txt, opts) {
     try { ipeSaveNow(); } catch(e) {}
     try { ipeRefreshTemplateEditors(); ipeRefreshRuleEditors(); ipeRefreshSystemPromptEditors(); ipeRefreshAnchorEditors(); } catch(e) {}
 
-    var sum = { templates: r1, commons: r5, rules: r2, systemPrompts: r3, anchors: r4, guide: guideChange };
+    var sum = { templates: r1, commons: r5, rules: r2, systemPrompts: r3, anchors: r4, npcLibs: r6, guide: guideChange };
     function fmt(label, r) { return (r.added || r.replaced) ? label + " +" + r.added + "/覆盖" + r.replaced : ""; }
-    var parts = [fmt("模板", r1), fmt("公共块", r5), fmt("规则", r2), fmt("系统提示", r3), fmt("锚点", r4), guideChange ? "通用锚点规则已替换" : "", (r4.skipped ? "角色锚点 " + r4.skipped + " 套已跳过" : "")].filter(Boolean);
+    var parts = [fmt("模板", r1), fmt("公共块", r5), fmt("规则", r2), fmt("系统提示", r3), fmt("锚点", r4), fmt("NPC 库", r6), guideChange ? "通用锚点规则已替换" : "", (r4.skipped ? "角色锚点 " + r4.skipped + " 套已跳过" : "")].filter(Boolean);
     ipeToast(parts.length ? "已导入 ✓ " + parts.join("，") : "包是空的或与现有内容完全一致，什么都没变", true);
     return sum;
 }
@@ -10241,10 +10627,16 @@ var IPE_PACK_OPEN = "【🐚小海螺包·开始】", IPE_PACK_CLOSE = "【🐚�
 function ipePackCountText(kind, pack) {
     var parts = kind === "ledger"
         ? [["挂账规则", (pack.prompts || []).length], ["NSFW 规则", (pack.nsfwPrompts || []).length], ["本卡要点", (pack.notes || []).length]]
-        : [["模板", (pack.templates || []).length], ["公共块", (pack.commons || []).length], ["提取规则", (pack.rules || []).length], ["系统提示", (pack.systemPrompts || []).length]];
+        : [["模板", (pack.templates || []).length], ["公共块", (pack.commons || []).length], ["提取规则", (pack.rules || []).length], ["系统提示", (pack.systemPrompts || []).length], ["NPC 库", (pack.npcLibs || []).length]];
     return parts.filter(function(x){ return x[1] > 0; }).map(function(x){ return x[0] + " " + x[1]; }).join(" · ");
 }
 function ipePackShareText(kind) {
+    if (kind === "npc") {   // 2.51.0 下拉里选着的那一套 NPC 库
+        var np = ipeImgPackBuild("npc-current"), lib = np.npcLibs[0] || {};
+        return "🐚 小海螺 NPC 库「" + String(lib.name || "") + "」｜" + ipeCastParse(lib.value).length + " 个人物\n"
+            + "用法：这一整段全部复制 → 小海螺面板里点「📥 粘贴导入」→ 贴上。\n"
+            + IPE_PACK_OPEN + JSON.stringify(np) + IPE_PACK_CLOSE;
+    }
     var pack = kind === "ledger" ? ipeLedgerPackBuild("current") : ipeImgPackBuild("current");
     var first = kind === "ledger" ? (pack.prompts[0] || {}) : (pack.templates[0] || {});
     return "🐚 小海螺" + (kind === "ledger" ? "挂账规则包" : "画风包") + "「" + String(first.name || "") + "」｜" + ipePackCountText(kind, pack) + "\n"
@@ -10291,7 +10683,8 @@ function ipePackGroups(kind, pack) {
         ["templates", "模板", ipeGetBaseTemplates(), ipeImgPackTplOpts(pack, true)],
         ["rules", "提取规则", ipeGetRulePresets(), ipeImgPackRuleOpts(pack, null)],
         ["systemPrompts", "系统提示", ipeGetSystemPromptPresets(), { matchIdFirst: true, fixedSlots: true }],
-        ["anchors", "角色锚点", ipeGetAnchorPresets(), null]
+        ["anchors", "角色锚点", ipeGetAnchorPresets(), null],
+        ["npcLibs", "NPC 库", ipeNpcLibs(), null]
     ];
 }
 /* 清单：一行一样。on = 默认勾不勾（新增勾；同名不勾；别人包里的角色锚点不勾，自己备份的锚点包才勾）。 */
@@ -10408,13 +10801,13 @@ function ipePackPasteOpen(prefill) {
             line("① 对方在小海螺里点「📋 复制当前这套」，把拷出来的那一整段发给你。");
             line("② 你把那一整段复制下来，贴进下面的框。");
             line("③ 这里会列出包里每一样是新增还是同名，勾好再点右上角「导入」。没勾的不动。");
-            line("画风包、挂账规则包都贴这里，会自己认。", "opacity:.7;margin-top:6px");
+            line("画风包、挂账规则包、NPC 库都贴这里，会自己认。", "opacity:.7;margin-top:6px");
             updGo(); return;
         }
         if (r.err) { line("⚠ " + IPE_PACK_ERR[r.err], "color:#c9772e;font-weight:600").className = "ipe-pack-err"; updGo(); return; }
         cur = r;
         var p = ipePackPlan(r.kind, r.pack), nSame = 0;
-        line("这是一个" + (r.kind === "ledger" ? "挂账规则包" : "画风包") + (ipePackCountText(r.kind, r.pack) ? "：" + ipePackCountText(r.kind, r.pack) : "") + "。勾了的才导：", "font-weight:600;margin-bottom:6px").className = "ipe-pack-what";
+        line("这是一个" + (r.kind === "ledger" ? "挂账规则包" : (r.pack.scope === "npc" ? "NPC 库包" : "画风包")) + (ipePackCountText(r.kind, r.pack) ? "：" + ipePackCountText(r.kind, r.pack) : "") + "。勾了的才导：", "font-weight:600;margin-bottom:6px").className = "ipe-pack-what";
         p.rows.forEach(function(row){
             if (row.state === "same") nSame++;
             var lab = d.createElement("label"); lab.className = "ipe-pack-row"; lab.setAttribute("data-state", row.state);
@@ -10457,7 +10850,7 @@ function ipePackPasteOpen(prefill) {
    完成、点遮罩、Esc 都关；关的时候补发一次 change。
    ============================================================ */
 var IPE_ZOOM_TITLES = {
-    "ipe-system-prompt": "系统提示", "ipe-base-template": "画风模板", "ipe-common-text": "公共块", "ipe-char-anchors": "角色锚点", "ipe-card-order": "📌 本卡长期指令",
+    "ipe-system-prompt": "系统提示", "ipe-base-template": "画风模板", "ipe-common-text": "公共块", "ipe-char-anchors": "角色锚点", "ipe-npc-text": "👥 NPC 库", "ipe-card-order": "📌 本卡长期指令",
     "ipe-anchor-guide-editor": "通用锚点规则", "ipe-extract-rules": "提取规则", "ipe-preview-text": "生图描述（整段）",
     "ipe-layer-camera": "📷 镜头层", "ipe-layer-env": "🌆 环境层", "ipe-layer-mood": "🎞️ 氛围层",
     "ipe-layer-chars": "🧍 人物层", "ipe-layer-pose": "🤝 动作层",
@@ -10947,6 +11340,7 @@ function bindAll() {
             ipeSetAnchorValue(el.value);
             ipeSaveNow();
             try { ipeCastRefreshUI(); } catch(eC) {}
+            try { ipeNpcRefreshUI(); } catch(eNp) {}
         });
     });
 
